@@ -791,7 +791,7 @@ class ShowTests(Base):
 
 
 class ViewsApiTests(Base):
-    """The read-only views called directly, without argparse, give what the CLI prints."""
+    """The punk_core.views functions called directly, without argparse, give what the CLI gives."""
 
     def run_text(self, command):
         proc = subprocess.run([sys.executable, str(SCRIPT), command, "--mission-dir", str(self.dir)],
@@ -1068,6 +1068,20 @@ class ReportTests(Base):
         self.assertTrue(out["errors"][0].startswith("cannot write "), out)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(sorted(self.dir.rglob("*")), entries)  # no temporary file is left behind
+
+    def test_active_mission_error_message(self):
+        self.init("light")
+        code, out = self.run_cli("report")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, {"ok": False, "errors": [
+            "report is only valid on a finished mission or a refusal or ops_not_ready pause (status: active)"]})
+
+    def test_response_key_order(self):
+        self.init("light")
+        self.run_cli("abort", "--reason", "x")
+        code, out = self.run_cli("report")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(out), ["ok", "path", "status", "reason", "iteration", "record_ids", "passed_hitl"])
 
 
 class TimelineTests(Base):
@@ -2734,6 +2748,15 @@ class EngineErrorTests(Base):
         code, out = self.run_cli("approve")
         self.assertNotEqual(code, 0, out)
         self.assertEqual(out["errors"], ["approve is only valid in HITL_APPROVAL (current phase: IDEATION)"])
+
+    def test_fail_on_a_finished_mission_error_message(self):
+        self.init("light")
+        self.run_cli("fail", "--reason", "x")
+        before = self.snapshot()
+        code, out = self.run_cli("fail", "--reason", "again")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, {"ok": False, "errors": ["mission is already failed"]})
+        self.assertEqual(self.snapshot(), before)
 
 
 class AtomicWriteTests(Base):
