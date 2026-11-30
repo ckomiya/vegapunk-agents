@@ -922,6 +922,56 @@ class ActionsApiTests(Base):
             self.assert_same_effect(("fail", "--reason", "Boom"),
                                     lambda folder: punk_actions.fail_mission(folder, reason="Boom", **where))
 
+    def test_direct_note_and_flag_equal_the_cli(self):
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        self.init("standard")
+        mission = self.dir
+        cases = (
+            (("note", "--text", "Go on."),
+             lambda folder: punk_actions.record_note(folder, text="Go on.", **where)),
+            (("flag", "--text", "Doubtful.", "--refs", "r-001"),
+             lambda folder: punk_actions.record_flag(folder, text="Doubtful.", refs=["r-001"], **where)),
+        )
+        for args, call in cases:
+            with self.subTest(args[0]):
+                self.dir = mission
+                self.assert_same_effect(args, call)
+
+    def test_a_text_callable_runs_only_when_the_mission_can_take_the_record(self):
+        calls = []
+
+        def source():
+            calls.append(None)
+            return "From the callable."
+
+        root = Path(self._tmp.name)
+        self.dir = terminated = root / "terminated"
+        self.init("light")
+        self.run_cli("abort", "--reason", "x")
+        self.dir = paused = root / "paused"
+        self.init("light")
+        self.append(refusal("punk-03-edison"))
+        records = {"note": punk_actions.record_note, "flag": punk_actions.record_flag}
+        rejected = [(kind, "no mission", root / "nowhere", "cannot load mission from ") for kind in records]
+        rejected += [(kind, "terminated", terminated, f"mission is aborted; {kind}s can no longer be recorded")
+                     for kind in records]
+        rejected.append(("note", "refusal pause", paused, PAUSED))
+        for kind, case, folder, message in rejected:
+            with self.subTest(kind, case=case):
+                with self.assertRaises(punk_actions.EngineError) as caught:
+                    records[kind](folder, text=source, refs=["r-001"], runtime_dir=VEGAPUNK_DIR)
+                self.assertTrue(caught.exception.errors[0].startswith(message), caught.exception.errors)
+                self.assertEqual(calls, [])
+        self.assertFalse((root / "nowhere").exists())
+        for kind, record in records.items():
+            with self.subTest(kind, case="active"):
+                self.dir = root / f"active-{kind}"
+                self.init("light")
+                calls.clear()
+                record(self.dir, text=source, refs=["r-001"], runtime_dir=VEGAPUNK_DIR)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(self.doc()["records"][-1]["content"], "From the callable.")
+
 
 class ContextFileTests(Base):
     def contexts(self):

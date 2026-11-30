@@ -99,6 +99,9 @@ from punk_core.views import (
 from punk_core.actions import (
     approve,
     fail_mission,
+    _write_stella_record,
+    record_note,
+    record_flag,
 )
 
 
@@ -310,36 +313,14 @@ def read_reason(args) -> str | None:
     return read_note_file(args.reason_file, "reason")
 
 
-def write_stella_record(args, rtype: str) -> dict:
-    """Record a standalone note or flag of stella (no phase change)."""
-    m, records_schema, event_schema = load_mission(resolve_dir(args))
-    status = m.doc["state"]["status"]
-    if status != "active":
-        raise EngineError(f"mission is {status}; {rtype}s can no longer be recorded")
-    pause = m.pending_pause()
-    # A flag decides and advances nothing, so it is valid at any pause. At a refusal or
-    # ops_not_ready pause a standalone note is not: there stella's note travels with the decision.
-    if rtype == "note" and pause and pause["kind"] != "approval":
-        m.require_no_pause()
-    text = args.text if args.text is not None else read_note_file(args.text_file, rtype)
-    if not text.strip():
-        raise EngineError(f"{rtype} text must not be empty")
-    refs = list(args.refs or [])
-    ids = {r["id"] for r in m.doc["records"]}
-    missing = [rid for rid in refs if rid not in ids]
-    if missing:
-        raise EngineError([f"ref {rid!r} does not exist" for rid in missing])
-    m.add_record("stella", rtype, text, refs, {})
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "record_id": m.doc["records"][-1]["id"], "next": m.next_info(with_context=True)}
-
-
 def cmd_note(args) -> dict:
-    return write_stella_record(args, "note")
+    text = args.text if args.text is not None else lambda: read_note_file(args.text_file, "note")
+    return record_note(resolve_dir(args), runtime_dir=HERE, text=text, refs=args.refs)
 
 
 def cmd_flag(args) -> dict:
-    return write_stella_record(args, "flag")
+    text = args.text if args.text is not None else lambda: read_note_file(args.text_file, "flag")
+    return record_flag(resolve_dir(args), runtime_dir=HERE, text=text, refs=args.refs)
 
 
 def cmd_approve(args) -> dict:
