@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ sys.path.insert(0, str(VEGAPUNK_DIR))
 try:
     import punk_records
     from punk_core import views as punk_views
+    from punk_core import actions as punk_actions
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
 
@@ -839,6 +841,62 @@ class ViewsApiTests(Base):
             self.assertEqual(direct, {**out, "path": str(copy / "deliverable.md")})
             self.assertEqual(list(direct), list(out))
             self.assertEqual((copy / "deliverable.md").read_bytes(), (self.dir / "deliverable.md").read_bytes())
+
+
+class ActionsApiTests(Base):
+    """The punk_core.actions functions called directly, without argparse, do what the CLI does."""
+
+    def two_copies(self, name):
+        """Two identical copies of the current mission: one for the CLI, one for the direct call."""
+        by_cli, by_api = (Path(self._tmp.name).resolve() / f"{name}-{side}" for side in ("cli", "api"))
+        shutil.copytree(self.dir, by_cli)
+        shutil.copytree(self.dir, by_api)
+        return by_cli, by_api
+
+    def comparable_files(self, folder):
+        """Records, events and context files, with only the time stamps replaced."""
+        paths = [folder / "punk-records.json", folder / "events.jsonl", *sorted((folder / "contexts").glob("*.json"))]
+        stamp = r'("(?:ts|created_at|updated_at)": ?)"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"'
+        return {p.relative_to(folder).as_posix(): re.sub(stamp, r'\1"<TS>"', p.read_text(encoding="utf-8"))
+                for p in paths}
+
+    def comparable_response(self, out, folder):
+        """The context path depends on the folder and its hash on the time stamps: check, then replace."""
+        nxt = dict(out["next"])
+        if "context_file" in nxt:
+            path = Path(nxt["context_file"])
+            self.assertEqual(path.parent, folder / "contexts")
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), nxt["context_sha256"])
+            nxt.update(context_file=path.name, context_sha256="<SHA256>")
+        return {**out, "next": nxt}
+
+    def assert_same_effect(self, args, call):
+        by_cli, by_api = self.two_copies(args[0])
+        self.dir = by_cli
+        code, out = self.run_cli(*args)
+        self.assertEqual(code, 0, out)
+        direct = call(by_api)
+        expected = self.comparable_response(out, by_cli)
+        actual = self.comparable_response(direct, by_api)
+        self.assertEqual(actual, expected)
+        self.assertEqual((list(actual), list(actual["next"])), (list(expected), list(expected["next"])))
+        self.assertEqual(self.comparable_files(by_api), self.comparable_files(by_cli))
+
+    def test_direct_calls_equal_the_cli(self):
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        with self.subTest("approve"):
+            self.dir = Path(self._tmp.name) / "at-hitl"
+            self.init("light", "--roster", "punk-03-edison", "punk-01-shaka", "punk-05-atlas")
+            self.append(draft("punk-03-edison", "proposal"))
+            self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+            self.assertEqual(self.doc()["state"]["phase"], "HITL_APPROVAL")
+            self.assert_same_effect(("approve", "--note", "Go."),
+                                    lambda folder: punk_actions.approve(folder, note="Go.", **where))
+        with self.subTest("fail_mission"):
+            self.dir = Path(self._tmp.name) / "active"
+            self.init("light")
+            self.assert_same_effect(("fail", "--reason", "Boom"),
+                                    lambda folder: punk_actions.fail_mission(folder, reason="Boom", **where))
 
 
 class ContextFileTests(Base):

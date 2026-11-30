@@ -96,6 +96,10 @@ from punk_core.views import (
     DELIVERABLE_FILE,
     write_report,
 )
+from punk_core.actions import (
+    approve,
+    fail_mission,
+)
 
 
 # --------------------------------------------------------------------------
@@ -339,19 +343,7 @@ def cmd_flag(args) -> dict:
 
 
 def cmd_approve(args) -> dict:
-    m, records_schema, event_schema = load_mission(resolve_dir(args))
-    pause = m.pending_pause() if m.doc["state"]["status"] == "active" else None
-    if pause and pause["kind"] != "approval":
-        m.require_no_pause()
-    if not pause:
-        raise EngineError(f"approve is only valid in HITL_APPROVAL (current phase: {m.phase})")
-    m.add_event("hitl_resolved", "stella", {"decision": "approved"})
-    verdict = m.last_record("verdict")
-    content = "Approved." + (f"\n\n{args.note}" if args.note else "")
-    m.add_record("stella", "approval", content, [verdict["id"]] if verdict else [], {})
-    m.go(m.next_linear("HITL_APPROVAL"))
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info(with_context=True)}
+    return approve(resolve_dir(args), runtime_dir=HERE, note=args.note)
 
 
 def cmd_decide(args) -> dict:
@@ -417,13 +409,7 @@ def cmd_abort(args) -> dict:
 
 
 def cmd_fail(args) -> dict:
-    m, records_schema, event_schema = load_mission(resolve_dir(args))
-    if m.doc["state"]["status"] != "active":
-        raise EngineError(f"mission is already {m.doc['state']['status']}")
-    m.require_no_pause()  # a pause is closed only by stella's recorded decision
-    m.terminate("FAILED", "mission_failed", args.reason)
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info()}
+    return fail_mission(resolve_dir(args), runtime_dir=HERE, reason=args.reason)
 
 
 def cmd_status(args) -> dict:
