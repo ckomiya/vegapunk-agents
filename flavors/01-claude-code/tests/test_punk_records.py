@@ -2959,5 +2959,42 @@ class EditedMissionTests(Base):
         self.assertEqual(self.snapshot(), before)
 
 
+class CliAdapterTests(Base):
+    """Mission folder resolution and --help, run from a temporary working directory."""
+
+    def run_in_tmp(self, *args, env=None):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                              encoding="utf-8", cwd=self._tmp.name, env=env)
+
+    def test_mission_id_alone_resolves_under_the_working_directory(self):
+        # The mission is created with an explicit folder, so only status relies on the default path.
+        folder = Path(self._tmp.name) / ".vegapunk" / "missions" / "m-1"
+        code, out = self.run_cli("init", "--goal", "G", "--mode", "light", "--mission-id", "m-1",
+                                 "--mission-dir", str(folder))
+        self.assertEqual(code, 0, out)
+        proc = self.run_in_tmp("status", "--mission-id", "m-1")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(json.loads(proc.stdout)["mission_id"], "m-1")
+        # An unknown id is reported with the path as built: relative, not made absolute.
+        proc = self.run_in_tmp("status", "--mission-id", "m-2")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        errors = json.loads(proc.stdout)["errors"]
+        self.assertEqual(len(errors), 1, errors)
+        expected = f"cannot load mission from {Path('.vegapunk') / 'missions' / 'm-2'}: "
+        self.assertTrue(errors[0].startswith(expected), errors)
+
+    def test_neither_mission_dir_nor_mission_id(self):
+        proc = self.run_in_tmp("status")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), {"ok": False, "errors": ["pass --mission-dir or --mission-id"]})
+        self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+
+    def test_help_exits_zero_and_prints_usage(self):
+        # PYTHON_COLORS=0 keeps escape codes out of the help text on Pythons that colour it.
+        proc = self.run_in_tmp("--help", env={**os.environ, "PYTHON_COLORS": "0"})
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertTrue(proc.stdout.startswith("usage:"), proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
