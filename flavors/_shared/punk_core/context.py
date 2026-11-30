@@ -3,16 +3,19 @@
 #
 # SOURCE: this package lives in flavors/_shared/punk_core/. The copies under
 # flavors/*/... are generated with generate_agents.py: do not edit them by hand.
-# Mission is used only in annotations; it will be imported under TYPE_CHECKING once its module exists.
 from __future__ import annotations
 
 import hashlib
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from punk_core.protocol import EngineError
 from punk_core.storage import dump_json
 from punk_core.drafts import flag_resolvers
+
+if TYPE_CHECKING:
+    from punk_core.mission import Mission
 
 
 def select_context(m: Mission, satellite: str, full: bool, include: list[str]) -> tuple[list[dict], int]:

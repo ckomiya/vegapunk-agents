@@ -3,10 +3,10 @@
 #
 # SOURCE: this package lives in flavors/_shared/punk_core/. The copies under
 # flavors/*/... are generated with generate_agents.py: do not edit them by hand.
-# Mission is used only in annotations; it will be imported under TYPE_CHECKING once its module exists.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
 
 from punk_core.protocol import (
     PHASE_PRODUCES,
@@ -20,6 +20,9 @@ from punk_core.protocol import (
     REFUSAL_REASONS,
     EngineError,
 )
+
+if TYPE_CHECKING:
+    from punk_core.mission import Mission
 
 
 def _blank(value) -> bool:
