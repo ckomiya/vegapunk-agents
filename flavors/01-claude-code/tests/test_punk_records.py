@@ -819,6 +819,27 @@ class ViewsApiTests(Base):
         with self.subTest("render_timeline"):
             self.assertEqual(punk_views.render_timeline(self.dir, **where), self.run_text("timeline"))
 
+    def test_direct_context_and_report_equal_the_cli_output(self):
+        self.init("light", "--hitl-after-verdict")
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        with self.subTest("get_context"):
+            code, out = self.run_cli("context")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(punk_views.get_context(self.dir, write=False, **where), out)
+        self.append(draft("punk-03-edison", "proposal", content="Plan A."))
+        self.append(draft("punk-01-shaka", "verdict", content="Fine.", verdict="APPROVED"))
+        self.run_cli("approve")
+        with self.subTest("write_report"):
+            copy = Path(self._tmp.name) / "copy"
+            shutil.copytree(self.dir, copy)
+            code, out = self.run_cli("report")
+            self.assertEqual(code, 0, out)
+            direct = punk_views.write_report(copy, **where)
+            # Only the folder differs between the two missions.
+            self.assertEqual(direct, {**out, "path": str(copy / "deliverable.md")})
+            self.assertEqual(list(direct), list(out))
+            self.assertEqual((copy / "deliverable.md").read_bytes(), (self.dir / "deliverable.md").read_bytes())
+
 
 class ContextFileTests(Base):
     def contexts(self):

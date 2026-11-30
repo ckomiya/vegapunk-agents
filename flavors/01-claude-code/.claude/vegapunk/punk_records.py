@@ -92,6 +92,9 @@ from punk_core.views import (
     render_timeline,
     render_sources,
     _utc_time,
+    get_context,
+    DELIVERABLE_FILE,
+    write_report,
 )
 
 
@@ -431,88 +434,8 @@ def cmd_show(args) -> dict:
     return show_records(resolve_dir(args), runtime_dir=HERE, ids=args.ids)
 
 
-DELIVERABLE_FILE = "deliverable.md"
-
-
 def cmd_report(args) -> dict:
-    directory = resolve_dir(args)
-    m, _, _ = load_mission(directory)
-    status = m.doc["state"]["status"]
-    pause = m.pending_pause()
-    paused = status == "active" and pause is not None and pause["kind"] in ("refusal", "ops_not_ready")
-    if status == "active" and not paused:
-        raise EngineError(
-            "report is only valid on a finished mission or a refusal or ops_not_ready pause (status: active)"
-        )
-    records = m.doc["records"]
-    verdict = m.last_record("verdict")
-    chosen: list[dict] = []
-    if status == "completed":
-        chosen = [r for r in records if r["type"] == "artifact"]
-        if not chosen:
-            before = records[: records.index(verdict)] if verdict else records
-            for r in reversed(before):
-                if r["type"] in ("proposal", "revision"):
-                    chosen = [r]
-                    break
-    unfinished = paused or status == "incomplete"
-    if unfinished:  # what was produced so far helps stella decide
-        chosen = [r for r in records if r["type"] == "artifact"]
-    if verdict:
-        chosen.append(verdict)
-    if unfinished:
-        chosen += [r for r in records if r["type"] == "refusal"]
-    # The latest "not ready" ops_log if there is one, so a later "ready" one never hides it.
-    not_ready = [r for r in records if r["type"] == "ops_log" and not r["ready_to_close"]]
-    ops_log = not_ready[-1] if not_ready else m.last_record("ops_log")
-    # Flags no verdict decided: those after the last verdict (all of them if there is none).
-    after = records.index(verdict) + 1 if verdict else 0
-    late_flags = [r for r in records[after:] if r["type"] == "flag"]
-
-    suffix = f" (paused: {pause['kind']})" if paused else ""
-    parts = [
-        f"# Mission {m.doc['mission']['id']}\n\n"
-        f"- Status: {status}{suffix}\n- Iteration: {m.iteration}\n"
-    ]
-    for r in chosen:
-        parts.append(f"## {r['id']} — {r['author']} ({r['type']})\n\n{r['content']}\n")
-    if ops_log:
-        parts.append(f"## Operations check (punk-06-york)\n\n{ops_log['content']}\n")
-    if late_flags:
-        parts.append("## Flags without a verdict decision\n")
-        parts += [
-            f"### {r['id']} — {r['author']} (flag)\n\n- Refs: {', '.join(r['refs'])}\n\n{r['content']}\n"
-            for r in late_flags
-        ]
-    # None for a completed or paused mission: neither has one of these events.
-    reason = next(
-        (
-            e["payload"].get("reason")
-            for e in reversed(m.events)
-            if e["type"] in ("mission_incomplete", "mission_failed", "mission_aborted")
-        ),
-        None,
-    )
-    if reason:
-        parts.append(f"## Recorded reason\n\n{reason}\n")
-    path = directory / DELIVERABLE_FILE
-    try:
-        atomic_write_all({path: "\n".join(parts).encode("utf-8")})
-    except OSError as exc:
-        raise EngineError(f"cannot write {path}: {exc}") from None
-    return {
-        "ok": True,
-        "path": str(path),
-        "status": status,
-        "reason": reason,
-        "iteration": m.iteration,
-        "record_ids": [r["id"] for r in chosen]
-        + ([ops_log["id"]] if ops_log else [])
-        + [r["id"] for r in late_flags],
-        "passed_hitl": any(
-            e["type"] == "phase_changed" and e["payload"]["to"] == "HITL_APPROVAL" for e in m.events
-        ),
-    }
+    return write_report(resolve_dir(args), runtime_dir=HERE)
 
 
 def cmd_timeline(args) -> str:
@@ -524,20 +447,9 @@ def cmd_sources(args) -> str:
 
 
 def cmd_context(args) -> dict:
-    m, _, _ = load_mission(resolve_dir(args))
-    if m.doc["state"]["status"] == "active":
-        m.require_no_pause()
-    satellite = m.actor_for(m.phase)
-    if m.doc["state"]["status"] != "active" or satellite is None:
-        raise EngineError(
-            f"context is only valid while a satellite is active (current phase: {m.phase}, "
-            f"status: {m.doc['state']['status']})"
-        )
-    context = build_context(m, satellite, args.full, args.include or [])
-    if not args.write:
-        return context
-    path, digest = write_context_file(m, satellite, context, "-include")
-    return {"ok": True, "context_file": str(path), "context_sha256": digest}
+    return get_context(
+        resolve_dir(args), runtime_dir=HERE, full=args.full, include=args.include, write=args.write
+    )
 
 
 # --------------------------------------------------------------------------

@@ -13,6 +13,8 @@ from punk_core.protocol import (
     PROVENANCES,
     EngineError,
 )
+from punk_core.storage import atomic_write_all
+from punk_core.context import write_context_file, build_context
 from punk_core.mission import load_mission
 
 
@@ -113,3 +115,105 @@ def _utc_time(stamp: str) -> str:
         return dt.strftime("%H:%M:%S")
     except ValueError:
         return stamp
+
+
+def get_context(
+    directory: Path, *, runtime_dir: Path, full: bool = False, include: Sequence[str] = (), write: bool = False
+) -> dict:
+    m, _, _ = load_mission(directory, runtime_dir)
+    if m.doc["state"]["status"] == "active":
+        m.require_no_pause()
+    satellite = m.actor_for(m.phase)
+    if m.doc["state"]["status"] != "active" or satellite is None:
+        raise EngineError(
+            f"context is only valid while a satellite is active (current phase: {m.phase}, "
+            f"status: {m.doc['state']['status']})"
+        )
+    context = build_context(m, satellite, full, include or [])
+    if not write:
+        return context
+    path, digest = write_context_file(m, satellite, context, "-include")
+    return {"ok": True, "context_file": str(path), "context_sha256": digest}
+
+
+DELIVERABLE_FILE = "deliverable.md"
+
+
+def write_report(directory: Path, *, runtime_dir: Path) -> dict:
+    m, _, _ = load_mission(directory, runtime_dir)
+    status = m.doc["state"]["status"]
+    pause = m.pending_pause()
+    paused = status == "active" and pause is not None and pause["kind"] in ("refusal", "ops_not_ready")
+    if status == "active" and not paused:
+        raise EngineError(
+            "report is only valid on a finished mission or a refusal or ops_not_ready pause (status: active)"
+        )
+    records = m.doc["records"]
+    verdict = m.last_record("verdict")
+    chosen: list[dict] = []
+    if status == "completed":
+        chosen = [r for r in records if r["type"] == "artifact"]
+        if not chosen:
+            before = records[: records.index(verdict)] if verdict else records
+            for r in reversed(before):
+                if r["type"] in ("proposal", "revision"):
+                    chosen = [r]
+                    break
+    unfinished = paused or status == "incomplete"
+    if unfinished:  # what was produced so far helps stella decide
+        chosen = [r for r in records if r["type"] == "artifact"]
+    if verdict:
+        chosen.append(verdict)
+    if unfinished:
+        chosen += [r for r in records if r["type"] == "refusal"]
+    # The latest "not ready" ops_log if there is one, so a later "ready" one never hides it.
+    not_ready = [r for r in records if r["type"] == "ops_log" and not r["ready_to_close"]]
+    ops_log = not_ready[-1] if not_ready else m.last_record("ops_log")
+    # Flags no verdict decided: those after the last verdict (all of them if there is none).
+    after = records.index(verdict) + 1 if verdict else 0
+    late_flags = [r for r in records[after:] if r["type"] == "flag"]
+
+    suffix = f" (paused: {pause['kind']})" if paused else ""
+    parts = [
+        f"# Mission {m.doc['mission']['id']}\n\n"
+        f"- Status: {status}{suffix}\n- Iteration: {m.iteration}\n"
+    ]
+    for r in chosen:
+        parts.append(f"## {r['id']} — {r['author']} ({r['type']})\n\n{r['content']}\n")
+    if ops_log:
+        parts.append(f"## Operations check (punk-06-york)\n\n{ops_log['content']}\n")
+    if late_flags:
+        parts.append("## Flags without a verdict decision\n")
+        parts += [
+            f"### {r['id']} — {r['author']} (flag)\n\n- Refs: {', '.join(r['refs'])}\n\n{r['content']}\n"
+            for r in late_flags
+        ]
+    # None for a completed or paused mission: neither has one of these events.
+    reason = next(
+        (
+            e["payload"].get("reason")
+            for e in reversed(m.events)
+            if e["type"] in ("mission_incomplete", "mission_failed", "mission_aborted")
+        ),
+        None,
+    )
+    if reason:
+        parts.append(f"## Recorded reason\n\n{reason}\n")
+    path = directory / DELIVERABLE_FILE
+    try:
+        atomic_write_all({path: "\n".join(parts).encode("utf-8")})
+    except OSError as exc:
+        raise EngineError(f"cannot write {path}: {exc}") from None
+    return {
+        "ok": True,
+        "path": str(path),
+        "status": status,
+        "reason": reason,
+        "iteration": m.iteration,
+        "record_ids": [r["id"] for r in chosen]
+        + ([ops_log["id"]] if ops_log else [])
+        + [r["id"] for r in late_flags],
+        "passed_hitl": any(
+            e["type"] == "phase_changed" and e["payload"]["to"] == "HITL_APPROVAL" for e in m.events
+        ),
+    }
