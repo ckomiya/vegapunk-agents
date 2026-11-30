@@ -365,6 +365,30 @@ class LifecycleTests(Base):
         self.assertEqual(list(out), ["ok", "mission_id", "phase", "iteration", "max_iterations", "status",
                                      "roster", "next", "records"])
 
+    def test_approve_response_key_order(self):
+        cases = (
+            ("satellite", ("--roster", "punk-03-edison", "punk-01-shaka", "punk-05-atlas"),
+             ["phase", "actor", "action", "context_file", "context_sha256"]),
+            ("completed", ("--hitl-after-verdict",), ["phase", "actor", "action"]),
+        )
+        for name, options, next_keys in cases:
+            with self.subTest(name):
+                self.dir = Path(self._tmp.name) / name
+                self.init("light", *options)
+                self.append(draft("punk-03-edison", "proposal"))
+                self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+                code, out = self.run_cli("approve")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(list(out), ["ok", "next"])
+                self.assertEqual(list(out["next"]), next_keys)
+
+    def test_fail_response_key_order(self):
+        self.init("light")
+        code, out = self.run_cli("fail", "--reason", "Boom")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(out), ["ok", "next"])
+        self.assertEqual(list(out["next"]), ["phase", "actor", "action"])
+
 
 class InvalidDraftTests(Base):
     def setUp(self):
@@ -1259,6 +1283,22 @@ class SourcesTests(Base):
         self.assertEqual(self.snapshot(), before)
 
 
+def unreadable_paths(root):
+    """Two --text-file values that cannot be read: a missing file and a folder."""
+    folder = Path(root) / "a-folder"
+    folder.mkdir(exist_ok=True)
+    return {"missing": str(Path(root) / "missing.txt"), "folder": str(folder)}
+
+
+def unreadable_error(kind, path):
+    """The exact message for an unreadable file; the end of it comes from the operating system."""
+    try:
+        Path(path).read_bytes()
+    except OSError as exc:
+        return f"cannot read {kind} from {path}: {exc}"
+    raise AssertionError(f"{path} can be read")
+
+
 class NoteTests(Base):
     TEXT = "  Keep it  short.\n\nSecond paragraph, with   spaces.  "
 
@@ -1357,6 +1397,106 @@ class NoteTests(Base):
         code, ctx = self.run_cli("context")
         self.assertEqual(ctx_of(out["next"]), ctx)
         self.assertIn("r-002", [r["id"] for r in ctx["records"]])
+
+    def assert_note_error(self, args, message):
+        before = self.snapshot()
+        code, out = self.note(*args)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, {"ok": False, "errors": [message]})
+        self.assertEqual(self.snapshot(), before)
+
+    def test_load_state_and_pause_errors_win_over_an_unreadable_text_file(self):
+        paths = unreadable_paths(self._tmp.name)
+        with self.subTest("no mission"):
+            self.dir = Path(self._tmp.name) / "nowhere"
+            _, expected = self.run_cli("status")  # the same loader, so the same message
+            self.assertTrue(expected["errors"][0].startswith(f"cannot load mission from {self.dir}: "), expected)
+            for name, path in paths.items():
+                with self.subTest(path=name):
+                    code, out = self.note("--text-file", path)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(out, expected)
+                    self.assertFalse(self.dir.exists())
+
+        def terminated():
+            self.init("light")
+            self.run_cli("abort", "--reason", "x")
+
+        def refusal_pause():
+            self.init("light")
+            self.append(refusal("punk-03-edison"))
+
+        def ops_pause_pending():
+            self.init("light", *YORK_ROSTER)
+            self.append(draft("punk-03-edison", "proposal"))
+            self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+            self.append(draft("punk-06-york", "ops_log", ready_to_close=False))
+
+        cases = (
+            ("terminated", terminated, "mission is aborted; notes can no longer be recorded"),
+            ("refusal pause", refusal_pause, PAUSED),
+            ("ops_not_ready pause", ops_pause_pending, OPS_PAUSED),
+        )
+        for case, prepare, message in cases:
+            self.dir = Path(self._tmp.name) / case
+            prepare()
+            for name, path in paths.items():
+                with self.subTest(case, path=name):
+                    self.assert_note_error(("--text-file", path), message)
+
+    def test_exact_error_messages(self):
+        self.init("light")
+        for name, path in unreadable_paths(self._tmp.name).items():
+            with self.subTest("unreadable", path=name):
+                self.assert_note_error(("--text-file", path), unreadable_error("note", path))
+        with self.subTest("every missing ref, in the order given"):
+            before = self.snapshot()
+            code, out = self.note("--text", "x", "--refs", "r-099", "r-001", "--refs", "r-050")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(out, {"ok": False, "errors": ["ref 'r-099' does not exist",
+                                                           "ref 'r-050' does not exist"]})
+            self.assertEqual(self.snapshot(), before)
+        ends = {
+            "completed": lambda: (self.append(draft("punk-03-edison", "proposal")),
+                                  self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))),
+            "failed": lambda: self.run_cli("fail", "--reason", "x"),
+        }
+        for status, end in ends.items():
+            with self.subTest(status):
+                self.dir = Path(self._tmp.name) / status
+                self.init("light")
+                end()
+                self.assert_note_error(("--text", "Late."),
+                                       f"mission is {status}; notes can no longer be recorded")
+
+    def test_text_and_text_file_sources(self):
+        self.init("light")
+        path = Path(self._tmp.name) / "n.txt"
+        empty = "note text must not be empty"
+        with self.subTest("an empty --text and an empty file give the same error"):
+            self.assert_note_error(("--text", ""), empty)
+            for data in (b"", b"\n", b"\r\n"):
+                path.write_bytes(data)
+                self.assert_note_error(("--text-file", str(path)), empty)
+        with self.subTest("the text is checked before the refs"):
+            self.assert_note_error(("--text", "", "--refs", "r-099"), empty)
+        with self.subTest("an empty --text-file value is still read as a path"):
+            self.assert_note_error(("--text-file", ""), unreadable_error("note", ""))
+        with self.subTest("both options, or neither"):
+            path.write_bytes(b"From the file.")
+            usage = "invalid arguments (see --help)"
+            for text in ("From the command line.", ""):
+                self.assert_note_error(("--text", text, "--text-file", str(path)), usage)
+            self.assert_note_error((), usage)
+        with self.subTest("--text keeps the final line break that --text-file drops"):
+            path.write_bytes(b"Same words.\n")
+            for args, content in ((("--text", "Same words.\n"), "Same words.\n"),
+                                  (("--text-file", str(path)), "Same words.")):
+                code, out = self.note(*args)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(list(out), ["ok", "record_id", "next"])
+                rec = self.doc()["records"][-1]
+                self.assertEqual((rec["content"], rec["refs"]), (content, []))
 
 
 class ResearchRoundTests(Base):
@@ -2556,6 +2696,57 @@ class StellaFlagTests(RefusalBase):
         self.run_cli("abort", "--reason", "x")
         self.assertEqual(self.assert_flag_rejected("--refs", "r-001", "--text", "x"),
                          ["mission is aborted; flags can no longer be recorded"])
+
+    def test_load_and_state_errors_win_over_an_unreadable_text_file(self):
+        paths = unreadable_paths(self._tmp.name)
+        with self.subTest("no mission"):
+            self.dir = Path(self._tmp.name) / "nowhere"
+            _, expected = self.run_cli("status")  # the same loader, so the same message
+            self.assertTrue(expected["errors"][0].startswith(f"cannot load mission from {self.dir}: "), expected)
+            for name, path in paths.items():
+                with self.subTest(path=name):
+                    code, out = self.flag("--refs", "r-001", "--text-file", path)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(out, expected)
+                    self.assertFalse(self.dir.exists())
+        self.dir = Path(self._tmp.name) / "terminated"
+        self.init("light")
+        self.run_cli("abort", "--reason", "x")
+        for name, path in paths.items():
+            with self.subTest("terminated", path=name):
+                self.assert_cli_rejects(("flag", "--refs", "r-001", "--text-file", path),
+                                        "mission is aborted; flags can no longer be recorded")
+
+    def test_unreadable_text_file_without_and_with_a_pause(self):
+        # A pause does not stop a flag, so there the read error is the one that shows.
+        paths = unreadable_paths(self._tmp.name)
+        for case in ("no pause", "refusal pause"):
+            self.dir = Path(self._tmp.name) / case
+            self.init("light")
+            if case == "refusal pause":
+                self.refuse()
+            for name, path in paths.items():
+                with self.subTest(case, path=name):
+                    self.assert_cli_rejects(("flag", "--refs", "r-001", "--text-file", path),
+                                            unreadable_error("flag", path))
+
+    def test_text_and_text_file_sources(self):
+        self.init("light")
+        path = Path(self._tmp.name) / "f.txt"
+        flag = ("flag", "--refs", "r-001")
+        empty = "flag text must not be empty"
+        path.write_bytes(b"\n")
+        self.assert_cli_rejects((*flag, "--text-file", str(path)), empty)
+        self.assert_cli_rejects(("flag", "--refs", "r-099", "--text", ""), empty)  # text before refs
+        self.assert_cli_rejects((*flag, "--text-file", ""), unreadable_error("flag", ""))
+        path.write_bytes(b"From the file.")
+        for text in ("From the command line.", ""):
+            self.assert_cli_rejects((*flag, "--text", text, "--text-file", str(path)),
+                                    "invalid arguments (see --help)")
+        code, out = self.flag("--refs", "r-001", "--text", "Kept.\n")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(out), ["ok", "record_id", "next"])
+        self.assertEqual(self.doc()["records"][-1]["content"], "Kept.\n")
 
 
 class FlagReportTests(OpsBase):
