@@ -7,11 +7,13 @@ on:
     paths:
       - "core/**"
       - "flavors/01-claude-code/**"
+      - "flavors/_shared/**"
       - ".github/workflows/validate-flavor-01.yml"
   pull_request:
     paths:
       - "core/**"
       - "flavors/01-claude-code/**"
+      - "flavors/_shared/**"
       - ".github/workflows/validate-flavor-01.yml"
 
 permissions:

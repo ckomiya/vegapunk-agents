@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Christian Gonzales Komiya
-"""Generate the Claude Code subagents and the runtime data files from core/.
+"""Generate the Claude Code subagents and the runtime files from core/ and flavors/_shared/.
 
 Generated outputs:
     .claude/agents/<id>.md                      one subagent per satellite
@@ -9,6 +9,7 @@ Generated outputs:
     .claude/vegapunk/roles.json                 reads/writes/active_phases per role
     .claude/skills/vegapunk/SKILL.md            the /vegapunk engine skill, from
                                                 templates/skill-vegapunk.md + Part B of stella.md
+    .claude/vegapunk/punk_core/**.py            byte-for-byte copy of flavors/_shared/punk_core/
 The hand-written .claude/vegapunk/punk_records.py is never touched or checked.
 
 Usage:
@@ -43,6 +44,8 @@ MD_LINK_RE = re.compile(r"(\]\()([^)\s]+)(\))")
 SCHEMAS_DIR = REPO_ROOT / "core" / "schemas"
 SCHEMA_FILES = ["punk-records.schema.json", "event.schema.json"]
 MANUAL_RUNTIME_FILES = {"punk_records.py"}
+SHARED_CORE_DIR = FLAVOR_DIR.parent / "_shared" / "punk_core"
+CORE_COPY_DIR = RUNTIME_DIR / "punk_core"
 
 SATELLITE_IDS = [
     "punk-01-shaka",
@@ -272,6 +275,14 @@ def build_roles() -> str:
     return json.dumps(roles, indent=2, ensure_ascii=False) + "\n"
 
 
+def punk_core_outputs() -> dict[Path, bytes]:
+    """Byte-for-byte copies of the shared punk_core sources (copy path -> bytes)."""
+    sources = sorted(p for p in SHARED_CORE_DIR.rglob("*.py") if "__pycache__" not in p.parts)
+    if not sources:
+        raise GenError(f"{rel(SHARED_CORE_DIR)}: no .py sources found")
+    return {CORE_COPY_DIR / p.relative_to(SHARED_CORE_DIR): p.read_bytes() for p in sources}
+
+
 def expected_outputs(cfg: dict) -> dict[Path, bytes]:
     """Every generated file (absolute path -> exact bytes)."""
     sats = cfg["satellites"]
@@ -283,6 +294,7 @@ def expected_outputs(cfg: dict) -> dict[Path, bytes]:
         out[RUNTIME_DIR / name] = (SCHEMAS_DIR / name).read_bytes()
     out[RUNTIME_DIR / "roles.json"] = build_roles().encode("utf-8")
     out[SKILLS_DIR / "vegapunk" / "SKILL.md"] = build_skill(cfg["engine"]["effort"]).encode("utf-8")
+    out.update(punk_core_outputs())
     return out
 
 
@@ -312,6 +324,10 @@ def main() -> int:
                 problems.append(f"different:  {rel(path)}")
         extras = existing_files(OUT_DIR) | existing_files(RUNTIME_DIR, MANUAL_RUNTIME_FILES)
         extras |= existing_files(SKILLS_DIR, recursive=True)
+        extras |= {
+            p for p in existing_files(CORE_COPY_DIR, recursive=True)
+            if "__pycache__" not in p.relative_to(CORE_COPY_DIR).parts
+        }
         for path in sorted(extras - set(expected)):
             problems.append(f"unexpected: {rel(path)}")
         if problems:
