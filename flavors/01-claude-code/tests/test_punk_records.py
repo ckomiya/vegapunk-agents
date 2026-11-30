@@ -1011,6 +1011,15 @@ class TimelineTests(Base):
         self.assertIn("verdict (APPROVED, VERDICT, iteration 1)", lines[7])
         self.assertIn("refs r-003, r-005", lines[5])
 
+    def test_unreadable_created_at_is_shown_as_is(self):
+        self.init("light")
+        doc = self.doc()
+        doc["records"][0]["created_at"] = "yesterday"  # edited by hand: not a date that can be read
+        (self.dir / "punk-records.json").write_text(json.dumps(doc), encoding="utf-8")
+        code, text = self.run_timeline()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.bullets(text)[0].startswith("- yesterday · r-001 · stella · goal ("), text)
+
 
 class SourcesTests(Base):
     def run_sources(self):
