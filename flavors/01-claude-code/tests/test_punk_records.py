@@ -22,6 +22,7 @@ VEGAPUNK_DIR = Path(__file__).resolve().parent.parent / ".claude" / "vegapunk"
 sys.path.insert(0, str(VEGAPUNK_DIR))
 try:
     import punk_records
+    from punk_core import views as punk_views
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
 
@@ -744,6 +745,36 @@ class ShowTests(Base):
         self.assertEqual(out["records"][0]["id"], "r-002")
         self.run_cli("show", "r-099")
         self.assertEqual(self.snapshot(), before)
+
+
+class ViewsApiTests(Base):
+    """The read-only views called directly, without argparse, give what the CLI prints."""
+
+    def run_text(self, command):
+        proc = subprocess.run([sys.executable, str(SCRIPT), command, "--mission-dir", str(self.dir)],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        return proc.stdout
+
+    def test_direct_calls_equal_the_cli_output(self):
+        self.init("standard")
+        self.append(draft("punk-04-pythagoras", "finding", provenance="external", refs=["r-001"],
+                          sources=[{"locator": "https://example.org/a", "access": "opened"}]))
+        self.append(draft("punk-03-edison", "proposal", content="Plan A.", refs=["r-002"]))
+        self.append(draft("punk-02-lilith", "critique", content="Weak.", blocking=True, refs=["r-003"]))
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        with self.subTest("mission_status"):
+            code, out = self.run_cli("status")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(punk_views.mission_status(self.dir, **where), out)
+        with self.subTest("show_records"):
+            code, out = self.run_cli("show", "r-003", "r-001")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(punk_views.show_records(self.dir, ids=["r-003", "r-001"], **where), out)
+        with self.subTest("render_sources"):
+            self.assertEqual(punk_views.render_sources(self.dir, **where), self.run_text("sources"))
+        with self.subTest("render_timeline"):
+            self.assertEqual(punk_views.render_timeline(self.dir, **where), self.run_text("timeline"))
 
 
 class ContextFileTests(Base):
