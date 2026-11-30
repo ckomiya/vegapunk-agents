@@ -25,80 +25,33 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
-RECORDS_FILE = "punk-records.json"
-EVENTS_FILE = "events.jsonl"
-ENGINE_FILE = "engine.json"
-
-SCHEMA_VERSION = "0.3.0"
-SATELLITES = [
-    "punk-01-shaka",
-    "punk-02-lilith",
-    "punk-03-edison",
-    "punk-04-pythagoras",
-    "punk-05-atlas",
-    "punk-06-york",
-]
-DEFAULT_ROSTERS = {
-    "light": ["punk-03-edison", "punk-01-shaka"],
-    "standard": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
-    "full": list(SATELLITES),
-}
-# Linear lifecycle (REVISION is never reached in linear order).
-LINEAR = [
-    "DEFINED",
-    "RESEARCH",
-    "IDEATION",
-    "CRITIQUE",
-    "VERDICT",
-    "HITL_APPROVAL",
-    "EXECUTION",
-    "OPERATIONS",
-    "COMPLETED",
-]
-# Record type each satellite phase produces.
-PHASE_PRODUCES = {
-    "RESEARCH": "finding",
-    "IDEATION": "proposal",
-    "CRITIQUE": "critique",
-    "REVISION": "revision",
-    "VERDICT": "verdict",
-    "EXECUTION": "artifact",
-    "OPERATIONS": "ops_log",
-}
-TERMINAL = {"COMPLETED", "INCOMPLETE", "FAILED", "ABORTED"}
-# State status of the terminal phases reached through Mission.terminate().
-TERMINATED_STATUS = {"INCOMPLETE": "incomplete", "FAILED": "failed", "ABORTED": "aborted"}
-TERMINAL_EVENTS = ("mission_completed", "mission_incomplete", "mission_failed", "mission_aborted")
-DEFAULT_SEARCH_LIMIT = 3
-DEFAULT_RESEARCH_ROUNDS = 1
-DRAFT_WORDS = 250
-# Optional record fields a draft may set; the schema decides which record type takes which.
-RECORD_EXTRAS = (
-    "confidence", "verdict", "blocking", "provenance", "sources", "gaps", "reason",
-    "flag_resolutions", "ready_to_close",
+sys.dont_write_bytecode = True
+from punk_core.protocol import (
+    RECORDS_FILE,
+    EVENTS_FILE,
+    ENGINE_FILE,
+    SCHEMA_VERSION,
+    SATELLITES,
+    DEFAULT_ROSTERS,
+    LINEAR,
+    PHASE_PRODUCES,
+    TERMINAL,
+    TERMINATED_STATUS,
+    TERMINAL_EVENTS,
+    DEFAULT_SEARCH_LIMIT,
+    DEFAULT_RESEARCH_ROUNDS,
+    DRAFT_WORDS,
+    RECORD_EXTRAS,
+    DRAFT_FIELDS,
+    DRAFT_REQUIRED,
+    RUNTIME_FIELDS,
+    TYPE_ONLY_FIELDS,
+    PROVENANCES,
+    SOURCE_ACCESS,
+    FLAG_DECISIONS,
+    REFUSAL_REASONS,
+    EngineError,
 )
-DRAFT_FIELDS = {"author", "type", "content", "refs", *RECORD_EXTRAS}
-DRAFT_REQUIRED = {"author", "type", "content", "refs"}
-RUNTIME_FIELDS = {"id", "phase", "iteration", "created_at"}
-# Draft fields that belong to a single record type.
-TYPE_ONLY_FIELDS = {
-    "provenance": "finding",
-    "sources": "finding",
-    "gaps": "finding",
-    "reason": "refusal",
-    "flag_resolutions": "verdict",
-    "ready_to_close": "ops_log",
-}
-PROVENANCES = ("external", "internal", "unsourced")
-SOURCE_ACCESS = ("opened", "snippet")
-FLAG_DECISIONS = ("upheld", "dismissed")
-REFUSAL_REASONS = ("capability_mismatch", "missing_input", "constraint_conflict")
-
-
-class EngineError(Exception):
-    def __init__(self, errors):
-        self.errors = [errors] if isinstance(errors, str) else list(errors)
-        super().__init__("; ".join(self.errors))
 
 
 # --------------------------------------------------------------------------
