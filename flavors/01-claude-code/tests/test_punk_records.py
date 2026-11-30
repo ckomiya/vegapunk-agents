@@ -2792,6 +2792,22 @@ class IsolatedCopyTests(Base):
         (self.copy / "event.schema.json").write_bytes(b"{ not json")
         self.assert_init_cannot_load()
 
+    @unittest.skipIf(sys.version_info < (3, 11), "-P and PYTHONSAFEPATH need Python 3.11+")
+    def test_starts_when_the_script_folder_is_not_on_sys_path(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")}
+        cases = (("-P", ["-P"], {}), ("PYTHONSAFEPATH", [], {"PYTHONSAFEPATH": "1"}))
+        for name, options, extra in cases:
+            with self.subTest(name):
+                cmd = [sys.executable, *options, str(self.copy / "punk_records.py"),
+                       "status", "--mission-dir", str(self.dir)]
+                proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                                      env={**env, **extra})
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(proc.stderr, "")
+                out = json.loads(proc.stdout)
+                self.assertEqual(len(out["errors"]), 1, out)
+                self.assertTrue(out["errors"][0].startswith("cannot load mission from "), out)
+
 
 class DraftSourceTests(Base):
     def setUp(self):

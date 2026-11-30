@@ -26,6 +26,9 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
+# Makes punk_core importable even if the interpreter does not put the script's folder on sys.path.
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 from punk_core.protocol import (
     RECORDS_FILE,
     EVENTS_FILE,
