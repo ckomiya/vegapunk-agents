@@ -55,15 +55,19 @@ from punk_core.protocol import (
     REFUSAL_REASONS,
     EngineError,
 )
+from punk_core.storage import (
+    now,
+    dump_json,
+    schema_errors,
+    atomic_write_all,
+    check_schema_version,
+)
+from punk_core.storage import load_runtime_files as _load_runtime_files
 
 
 # --------------------------------------------------------------------------
 # Small helpers
 # --------------------------------------------------------------------------
-
-def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
 
 def emit(obj: dict, code: int = 0) -> int:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
@@ -74,67 +78,8 @@ def fail(errors) -> int:
     return emit({"ok": False, "errors": [errors] if isinstance(errors, str) else list(errors)}, 1)
 
 
-def dump_json(obj) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
 def load_runtime_files() -> tuple[dict, dict, dict]:
-    try:
-        records_schema = json.loads((HERE / "punk-records.schema.json").read_text(encoding="utf-8"))
-        event_schema = json.loads((HERE / "event.schema.json").read_text(encoding="utf-8"))
-        roles = json.loads((HERE / "roles.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise EngineError(
-            f"cannot load schemas/roles.json from {HERE} (run generate_agents.py): {exc}"
-        ) from None
-    return records_schema, event_schema, roles
-
-
-def schema_errors(schema: dict, instance, label: str) -> list[str]:
-    validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    out = []
-    for err in sorted(validator.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path))):
-        where = "/".join(str(p) for p in err.absolute_path) or "<root>"
-        out.append(f"{label} schema violation at {where}: {err.message}")
-    return out
-
-
-def atomic_write_all(files: dict[Path, bytes]) -> None:
-    """Write several files so that a failure leaves every one as it was."""
-    tmp_paths: dict[Path, Path] = {}
-    originals: dict[Path, bytes | None] = {}
-    replaced: list[Path] = []
-    try:
-        for path, data in files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-            tmp_paths[path] = Path(tmp)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            originals[path] = path.read_bytes() if path.exists() else None
-        for path, tmp in tmp_paths.items():
-            os.replace(tmp, path)
-            replaced.append(path)
-    except BaseException:
-        for path in replaced:  # roll back files already replaced
-            try:
-                if originals[path] is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(originals[path])
-            except OSError:
-                pass
-        raise
-    finally:
-        for tmp in tmp_paths.values():
-            try:
-                tmp.unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:
-                pass
+    return _load_runtime_files(HERE)  # HERE is read at call time
 
 
 # --------------------------------------------------------------------------
@@ -370,19 +315,6 @@ class Mission:
                 self.dir / EVENTS_FILE: events_bytes,
                 **(extra or {}),
             }
-        )
-
-
-def check_schema_version(doc) -> None:
-    """Reject documents of another format before anything reads their fields."""
-    if not isinstance(doc, dict) or "schema_version" not in doc:
-        raise EngineError(
-            f"mission has no schema_version; this script reads {SCHEMA_VERSION} (start a new mission)"
-        )
-    if doc["schema_version"] != SCHEMA_VERSION:
-        raise EngineError(
-            f"mission was written with schema {doc['schema_version']}; this script reads {SCHEMA_VERSION}; "
-            "missions written with a different schema version are not read (start a new mission)"
         )
 
 
