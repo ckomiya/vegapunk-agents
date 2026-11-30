@@ -325,6 +325,44 @@ class LifecycleTests(Base):
         self.assertEqual(out["records"], ["r-002", "r-003"])
         self.assert_valid()
 
+    def test_status_returns_the_whole_document_in_a_fixed_key_order(self):
+        self.init("standard", "--mission-id", "m-status", "--hitl-after-verdict")
+        self.append(draft("punk-04-pythagoras", "finding"))
+        self.append(draft("punk-03-edison", "proposal"))
+        self.append(draft("punk-02-lilith", "critique", blocking=True))
+        self.append(draft("punk-03-edison", "revision"))
+        self.append(draft("punk-02-lilith", "critique", blocking=False))
+        self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+        code, out = self.run_cli("status")
+        self.assertEqual(code, 0, out)
+
+        def row(number, author, rtype, phase, iteration, **extra):
+            return {"id": f"r-{number:03d}", "author": author, "type": rtype, "phase": phase,
+                    "iteration": iteration, **extra}
+
+        self.assertEqual(out, {
+            "ok": True,
+            "mission_id": "m-status",
+            "phase": "HITL_APPROVAL",
+            "iteration": 1,
+            "max_iterations": 2,
+            "status": "active",
+            "roster": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
+            "next": {"phase": "HITL_APPROVAL", "actor": "stella", "action": "await_hitl",
+                     "kind": "approval", "decisions": ["approve", "abort"], "record_id": "r-007"},
+            "records": [
+                row(1, "stella", "goal", "DEFINED", 0),
+                row(2, "punk-04-pythagoras", "finding", "RESEARCH", 0),
+                row(3, "punk-03-edison", "proposal", "IDEATION", 0),
+                row(4, "punk-02-lilith", "critique", "CRITIQUE", 0, blocking=True),
+                row(5, "punk-03-edison", "revision", "REVISION", 1),
+                row(6, "punk-02-lilith", "critique", "CRITIQUE", 1, blocking=False),
+                row(7, "punk-01-shaka", "verdict", "VERDICT", 1, verdict="APPROVED"),
+            ],
+        })
+        self.assertEqual(list(out), ["ok", "mission_id", "phase", "iteration", "max_iterations", "status",
+                                     "roster", "next", "records"])
+
 
 class InvalidDraftTests(Base):
     def setUp(self):
@@ -746,6 +784,11 @@ class ShowTests(Base):
         self.run_cli("show", "r-099")
         self.assertEqual(self.snapshot(), before)
 
+    def test_unknown_id_error_message(self):
+        code, out = self.run_cli("show", "r-099")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, {"ok": False, "errors": ["record 'r-099' does not exist"]})
+
 
 class ViewsApiTests(Base):
     """The read-only views called directly, without argparse, give what the CLI prints."""
@@ -987,6 +1030,23 @@ class ReportTests(Base):
         self.assertNotEqual(code, 0)
         self.assertFalse(out["ok"])
         self.assertEqual(self.snapshot(), before)
+
+    def test_deliverable_path_taken_by_a_folder_is_an_error(self):
+        self.init("light")
+        self.append(draft("punk-03-edison", "proposal"))
+        self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+        target = self.dir / "deliverable.md"
+        target.mkdir()
+        before = self.snapshot()
+        entries = sorted(self.dir.rglob("*"))
+        code, out = self.run_cli("report")
+        self.assertEqual(code, 1, out)
+        self.assertFalse(out["ok"])
+        self.assertEqual(len(out["errors"]), 1, out)
+        # The rest of the message comes from the operating system.
+        self.assertTrue(out["errors"][0].startswith("cannot write "), out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(sorted(self.dir.rglob("*")), entries)  # no temporary file is left behind
 
 
 class TimelineTests(Base):
