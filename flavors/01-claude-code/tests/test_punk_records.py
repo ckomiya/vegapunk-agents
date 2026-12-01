@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -4831,6 +4832,548 @@ class AppendApiTests(OpsBase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(out["records"], ["r-002"])
             self.assertEqual(self.doc()["records"][-1]["content"], "C")
+
+
+class InitCommandTests(Base):
+    """init: which error wins, how the goal is taken, and what every mission starts with and writes."""
+
+    SATELLITES = ("punk-01-shaka", "punk-02-lilith", "punk-03-edison",
+                  "punk-04-pythagoras", "punk-05-atlas", "punk-06-york")
+    DEFAULT_ROSTERS = {
+        "light": ["punk-03-edison", "punk-01-shaka"],
+        "standard": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
+        "full": list(SATELLITES),
+    }
+    STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+    DEFAULT_ID = re.compile(r"mission-\d{8}-\d{6}")
+    EMPTY = "the goal must not be empty"
+    INVALID = "invalid arguments (see --help)"
+    SHAKA_RULE = "roster must include punk-01-shaka (only Shaka issues verdicts)"
+    OPTION_ERRORS = (  # the messages that name an option of the command line
+        ("--draft-words", "0", "--draft-words must be > 0"),
+        ("--max-iterations", "-1", "--max-iterations must be >= 0"),
+        ("--search-limit", "-1", "--search-limit must be >= 0"),
+        ("--research-rounds", "0", "--research-rounds must be >= 1"),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self._tmp.name).resolve()
+        self.dir = self.root / "mission"
+        self.work = self.root / "work"
+        self.work.mkdir()
+
+    # -- helpers ---------------------------------------------------------
+    def init_cli(self, *args, cwd=None, script=None):
+        """Run init in a working folder. Returns (exit code, parsed output, the finished process)."""
+        proc = subprocess.run([sys.executable, str(script or SCRIPT), "init", *args],
+                              capture_output=True, cwd=cwd or self.work)
+        return proc.returncode, json.loads(proc.stdout.decode("utf-8")), proc
+
+    def listing(self, folder=None):
+        folder = folder or self.root
+        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    def folders(self):
+        return sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_dir())
+
+    def write_file(self, name, data):
+        path = self.work / name
+        path.write_bytes(data)
+        return str(path)
+
+    def assert_rejected(self, args, errors, *, cwd=None, script=None):
+        """Exit code 1, exactly these errors, and nothing created anywhere."""
+        files, folders = self.listing(), self.folders()
+        code, out, proc = self.init_cli(*args, cwd=cwd, script=script)
+        self.assertEqual((code, out), (1, {"ok": False, "errors": errors}), proc.stderr)
+        self.assertEqual(proc.stdout.decode("utf-8"), json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        self.assertEqual(self.listing(), files)
+        self.assertEqual(self.folders(), folders, "a rejected init must not create folders")
+
+    @staticmethod
+    def first_of(roster):
+        for satellite, phase in (("punk-04-pythagoras", "RESEARCH"), ("punk-03-edison", "IDEATION"),
+                                 ("punk-02-lilith", "CRITIQUE")):
+            if satellite in roster:
+                return phase, satellite
+        return "VERDICT", "punk-01-shaka"
+
+    def assert_started(self, result, folder, *, mission_id, goal, mode, roster=None, constraints=(), criteria=(),
+                       max_iterations=2, research_rounds=1, hitl=False, search_limit=3, draft_words=250,
+                       shown=None, extra=()):
+        """The answer and every file of a mission that has just started, compared with what is expected."""
+        code, out, proc = result
+        self.assertEqual((code, proc.stderr), (0, b""), out)
+        self.assertEqual(proc.stdout.decode("utf-8"), json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        roster = list(roster or self.DEFAULT_ROSTERS[mode])
+        phase, actor = self.first_of(roster)
+        ts = "<TS>"
+        content = (f"## Outcome\n{goal}\n\n## Constraints\n" + ("\n".join(f"- {c}" for c in constraints) or "None.")
+                   + "\n\n## Done-criteria\n" + ("\n".join(f"- {c}" for c in criteria) or "None."))
+        record = {"id": "r-001", "author": "stella", "type": "goal", "phase": "DEFINED", "iteration": 0,
+                  "content": content, "refs": [], "created_at": ts}
+        mission = {"id": mission_id, "goal": goal, "mode": mode, "roster": roster, "constraints": list(constraints),
+                   "max_iterations": max_iterations, "research_rounds": research_rounds, "created_at": ts}
+        state = {"phase": phase, "iteration": 0, "research_round": 1 if phase == "RESEARCH" else 0,
+                 "status": "active", "updated_at": ts}
+        changed = {"from": "DEFINED", "to": phase, **({"research_round": 1} if phase == "RESEARCH" else {})}
+        events = [("mission_started", "stella", {"mode": mode, "roster": roster}),
+                  ("record_written", "stella", {"record_id": "r-001", "record_type": "goal"}),
+                  ("phase_changed", "system", changed),
+                  ("satellite_activated", actor, {"phase": phase})]
+        context_name = f"contexts/01-{actor}.json"
+        files = {k: v for k, v in self.listing(folder).items() if k not in extra}
+        self.assertEqual(sorted(files), sorted([context_name, "engine.json", "events.jsonl", "punk-records.json"]))
+        stamps = set()
+
+        def plain(data):
+            text = data.decode("utf-8")
+            stamps.update(re.findall(rf'"(?:ts|created_at|updated_at)": ?"({self.STAMP})"', text))
+            return re.sub(rf'("(?:ts|created_at|updated_at)": ?)"{self.STAMP}"', r'\1"<TS>"', text)
+
+        doc = {"schema_version": "0.3.0", "mission": mission, "state": state, "records": [record]}
+        self.assertEqual(plain(files["punk-records.json"]), json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+        lines = [{"ts": ts, "mission_id": mission_id, "seq": n, "type": t, "actor": a, "payload": p}
+                 for n, (t, a, p) in enumerate(events, 1)]
+        self.assertEqual(plain(files["events.jsonl"]),
+                         "".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in lines))
+        engine = {"$comment": "Flavor-only settings, not part of the core specification.",
+                  "hitl_after_verdict": hitl, "search_limit": search_limit, "draft_words": draft_words}
+        self.assertEqual(files["engine.json"].decode("utf-8"), json.dumps(engine, ensure_ascii=False, indent=2) + "\n")
+        context = json.loads(plain(files[context_name]))
+        self.assertEqual(list(context), ["ok", "satellite", "mission", "state", "runtime_limits", "records",
+                                         "selection"])
+        self.assertEqual((context["ok"], context["satellite"]), (True, actor))
+        self.assertEqual(context["mission"], {k: mission[k] for k in (
+            "goal", "mode", "roster", "constraints", "max_iterations", "research_rounds")})
+        self.assertEqual(context["state"], {"phase": phase, "iteration": 0, "research_round": state["research_round"]})
+        self.assertEqual(context["runtime_limits"]["web_searches"], search_limit)
+        self.assertEqual(context["runtime_limits"]["draft_words"], draft_words)
+        self.assertEqual(context["runtime_limits"]["rules"][0],
+                         f"Keep the content of each draft under about {draft_words} words.")
+        self.assertEqual(context["records"], [record])
+        self.assertEqual(context["selection"], {"mode": "selective", "records_passed": 1, "records_readable": 1,
+                                                "content_chars": len(content)})
+        self.assertEqual(len(stamps), 1, "every time stamp of a start is the same")
+        self.assertEqual(list(out), ["ok", "mission_id", "mission_dir", "next"])
+        self.assertEqual(list(out["next"]), ["phase", "actor", "action", "context_file", "context_sha256"])
+        path = folder / context_name
+        self.assertEqual(out, {"ok": True, "mission_id": mission_id, "mission_dir": shown or str(folder),
+                               "next": {"phase": phase, "actor": actor, "action": "invoke_satellite",
+                                        "context_file": str(path.resolve()),
+                                        "context_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}})
+        self.assertEqual([e.message for e in RECORDS_VALIDATOR.iter_errors(json.loads(files["punk-records.json"]))], [])
+
+    def start(self, *args, **want):
+        """init into the mission folder of the test, checking everything it answers and writes; then clean up."""
+        result = self.init_cli("--mission-dir", str(self.dir), *args)
+        want.setdefault("mode", "light")
+        want.setdefault("goal", "G")
+        want.setdefault("mission_id", result[1].get("mission_id"))
+        self.assert_started(result, self.dir, **want)
+        shutil.rmtree(self.dir)
+
+    # -- what a mission starts with --------------------------------------
+    def test_every_mode_and_roster_starts_the_mission(self):
+        shaka, lilith, edison, pythagoras, atlas, york = self.SATELLITES
+        cells = [("light", None), ("standard", None), ("full", None),
+                 ("light", [shaka]),
+                 ("standard", [shaka, york]),
+                 ("full", [shaka, atlas]),
+                 ("light", [shaka, lilith]),
+                 ("light", [pythagoras, shaka]),
+                 ("light", [edison, shaka]),
+                 ("standard", list(reversed(self.SATELLITES))),
+                 ("full", [edison, shaka])]
+        for mode, roster in cells:
+            with self.subTest(mode=mode, roster=roster):
+                extra = ["--roster", *roster] if roster else []
+                self.start("--goal", "G", "--mode", mode, "--mission-id", "m1", *extra,
+                           mode=mode, roster=roster, mission_id="m1")
+
+    def test_every_option_reaches_the_files(self):
+        cells = (
+            (("--max-iterations", "0"), {"max_iterations": 0}),
+            (("--max-iterations", "1"), {"max_iterations": 1}),
+            (("--max-iterations", "1000000000000000000000"), {"max_iterations": 10 ** 21}),
+            (("--research-rounds", "1"), {"research_rounds": 1}),
+            (("--research-rounds", "2"), {"research_rounds": 2}),
+            (("--research-rounds", "50"), {"research_rounds": 50}),
+            (("--search-limit", "0"), {"search_limit": 0}),
+            (("--search-limit", "1"), {"search_limit": 1}),
+            (("--search-limit", "100"), {"search_limit": 100}),
+            (("--draft-words", "1"), {"draft_words": 1}),
+            (("--draft-words", "9999"), {"draft_words": 9999}),
+            (("--hitl-after-verdict",), {"hitl": True}),
+            (("--constraint", "Short"), {"constraints": ["Short"]}),
+            (("--constraint", "b", "--constraint", "a", "--constraint", "b"), {"constraints": ["b", "a", "b"]}),
+            (("--done-criterion", "Done"), {"criteria": ["Done"]}),
+            (("--done-criterion", "z", "--done-criterion", "a"), {"criteria": ["z", "a"]}),
+            (("--constraint", "x\ny", "--done-criterion", "a\nb"), {"constraints": ["x\ny"], "criteria": ["a\nb"]}),
+            (("--constraint", "Revisión — señal ✓", "--done-criterion", "ñ"),
+             {"constraints": ["Revisión — señal ✓"], "criteria": ["ñ"]}),
+            (("--constraint", "", "--done-criterion", ""), {"constraints": [""], "criteria": [""]}),
+            (("--max-iterations", "3", "--research-rounds", "2", "--search-limit", "5", "--draft-words", "99",
+              "--hitl-after-verdict", "--constraint", "c", "--done-criterion", "d"),
+             {"max_iterations": 3, "research_rounds": 2, "search_limit": 5, "draft_words": 99, "hitl": True,
+              "constraints": ["c"], "criteria": ["d"]}),
+        )
+        for mode in ("light", "full"):
+            for args, want in cells:
+                with self.subTest(mode, args=args):
+                    self.start("--goal", "G", "--mode", mode, "--mission-id", "m1", *args,
+                               mode=mode, mission_id="m1", **want)
+
+    def test_the_defaults_are_the_documented_ones(self):
+        # No option given: assert_started expects 2 iterations, 1 research round, no HITL, 3 searches, 250 words.
+        self.start("--goal", "G", "--mode", "standard", "--mission-id", "m1", mode="standard", mission_id="m1")
+
+    def test_the_last_value_given_wins(self):
+        self.start("--goal", "G", "--mode", "light", "--mission-id", "m1", "--max-iterations", "-1",
+                   "--max-iterations", "4", mission_id="m1", max_iterations=4)
+
+    # -- the mission folder and the id -----------------------------------
+    def test_the_default_folder_is_relative_to_the_working_folder(self):
+        result = self.init_cli("--goal", "G", "--mode", "light", "--mission-id", "m1")
+        shown = str(Path(".vegapunk") / "missions" / "m1")
+        self.assert_started(result, self.work / ".vegapunk" / "missions" / "m1", mission_id="m1", goal="G",
+                            mode="light", shown=shown)
+        self.assertEqual(sorted(self.listing(self.work)),
+                         [f".vegapunk/missions/m1/{n}" for n in (
+                             "contexts/01-punk-03-edison.json", "engine.json", "events.jsonl", "punk-records.json")])
+
+    def test_a_relative_mission_dir_is_shown_as_given(self):
+        result = self.init_cli("--goal", "G", "--mode", "light", "--mission-id", "m1", "--mission-dir", "a/b")
+        self.assert_started(result, self.work / "a" / "b", mission_id="m1", goal="G", mode="light",
+                            shown=str(Path("a/b")))
+
+    def test_mission_dir_wins_over_the_id_for_the_folder(self):
+        result = self.init_cli("--goal", "G", "--mode", "light", "--mission-id", "m1", "--mission-dir", str(self.dir))
+        self.assert_started(result, self.dir, mission_id="m1", goal="G", mode="light")
+        self.assertFalse((self.work / ".vegapunk").exists())
+
+    def test_a_missing_id_becomes_a_utc_time_stamp(self):
+        for case, args in (("no id", ()), ("empty id", ("--mission-id", ""))):
+            with self.subTest(f"explicit folder, {case}"):
+                before = datetime.now(timezone.utc).strftime("mission-%Y%m%d-%H%M%S")
+                result = self.init_cli("--goal", "G", "--mode", "light", "--mission-dir", str(self.dir), *args)
+                after = datetime.now(timezone.utc).strftime("mission-%Y%m%d-%H%M%S")
+                mission_id = result[1]["mission_id"]
+                self.assertRegex(mission_id, self.DEFAULT_ID)
+                self.assertTrue(before <= mission_id <= after, (before, mission_id, after))
+                self.assert_started(result, self.dir, mission_id=mission_id, goal="G", mode="light")
+                shutil.rmtree(self.dir)
+            with self.subTest(f"default folder, {case}"):
+                result = self.init_cli("--goal", "G", "--mode", "light", *args)
+                mission_id = result[1]["mission_id"]
+                self.assertRegex(mission_id, self.DEFAULT_ID)
+                shown = str(Path(".vegapunk") / "missions" / mission_id)
+                self.assert_started(result, self.work / ".vegapunk" / "missions" / mission_id,
+                                    mission_id=mission_id, goal="G", mode="light", shown=shown)
+                shutil.rmtree(self.work / ".vegapunk")
+
+    def test_an_empty_mission_dir_falls_back_to_the_default_folder(self):
+        result = self.init_cli("--goal", "G", "--mode", "light", "--mission-id", "m1", "--mission-dir", "")
+        self.assert_started(result, self.work / ".vegapunk" / "missions" / "m1", mission_id="m1", goal="G",
+                            mode="light", shown=str(Path(".vegapunk") / "missions" / "m1"))
+
+    # -- which error wins ------------------------------------------------
+    def test_15_a_missing_goal_file_a_negative_max_iterations_and_a_duplicate_roster_create_nothing(self):
+        missing = str(self.root / "missing.txt")
+        cells = (
+            (("--goal-file", missing, "--mode", "light"), [unreadable_error("goal", missing)]),
+            (("--goal", "G", "--mode", "light", "--max-iterations", "-1"), ["--max-iterations must be >= 0"]),
+            (("--goal", "G", "--mode", "light", "--roster", "punk-01-shaka", "punk-01-shaka"),
+             ["roster has duplicate ids"]),
+        )
+        for args, errors in cells:
+            with self.subTest("explicit folder", args=args):
+                self.assert_rejected((*args, "--mission-dir", str(self.dir)), errors)
+                self.assertFalse(self.dir.exists())
+            with self.subTest("default folder", args=args):
+                self.assert_rejected((*args, "--mission-id", "m1"), errors)
+                self.assertFalse((self.work / ".vegapunk").exists())
+            with self.subTest("default folder and id", args=args):
+                self.assert_rejected(args, errors)
+                self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_every_message(self):
+        d = ("--mission-dir", str(self.dir))
+        cells = [
+            (("--goal", "", "--mode", "light"), [self.EMPTY]),
+            (("--goal", "G", "--mode", "light", "--draft-words", "-5"), ["--draft-words must be > 0"]),
+            (("--goal", "G", "--mode", "light", "--research-rounds", "-3"), ["--research-rounds must be >= 1"]),
+            (("--goal", "G", "--mode", "light", "--roster", "punk-01-shaka", "punk-07-nobody"),
+             ["roster has non-canonical ids: ['punk-07-nobody']"]),
+            (("--goal", "G", "--mode", "light", "--roster", "zeta", "punk-01-shaka", "alpha"),
+             ["roster has non-canonical ids: ['zeta', 'alpha']"]),
+            (("--goal", "G", "--mode", "light", "--roster", "Punk-01-Shaka", "punk-01-shaka"),
+             ["roster has non-canonical ids: ['Punk-01-Shaka']"]),
+            (("--goal", "G", "--mode", "light", "--roster", "punk-01-shaka", "punk-03-edison", "punk-01-shaka"),
+             ["roster has duplicate ids"]),
+            (("--goal", "G", "--mode", "light", "--roster", "punk-03-edison", "punk-02-lilith"), [self.SHAKA_RULE]),
+            (("--goal", "G", "--mode", "light", "--roster", "punk-03-edison"), [self.SHAKA_RULE]),
+        ]
+        cells += [(("--goal", "G", "--mode", "light", option, value), [message])
+                  for option, value, message in self.OPTION_ERRORS]
+        for args, errors in cells:
+            with self.subTest(args=args):
+                self.assert_rejected((*args, *d), errors)
+        with self.subTest("a mission already exists"):
+            self.dir.mkdir()
+            (self.dir / "punk-records.json").write_text("{}", encoding="utf-8")
+            self.assert_rejected(("--goal", "G", "--mode", "light", *d), [f"a mission already exists in {self.dir}"])
+
+    def test_the_checks_do_not_stop_at_the_first_error(self):
+        d = ("--mission-dir", str(self.dir))
+        everything = ("--goal", " ", "--mode", "light", "--draft-words", "0", "--max-iterations", "-1",
+                      "--search-limit", "-1", "--research-rounds", "0", "--roster", "x", "x")
+        errors = [self.EMPTY, "--draft-words must be > 0", "--max-iterations must be >= 0",
+                  "--search-limit must be >= 0", "--research-rounds must be >= 1",
+                  "roster has non-canonical ids: ['x', 'x']", "roster has duplicate ids", self.SHAKA_RULE]
+        self.assert_rejected((*everything, *d), errors)
+        pieces = [("--goal", " "), ("--draft-words", "0"), ("--max-iterations", "-1"), ("--search-limit", "-1"),
+                  ("--research-rounds", "0")]
+        for drop in range(len(pieces)):  # each check keeps its place when the others fail
+            args = ["--mode", "light"] + (["--goal", "G"] if drop == 0 else [])
+            for i, piece in enumerate(pieces):
+                if i != drop:
+                    args += piece
+            with self.subTest(without=errors[drop]):
+                self.assert_rejected((*args, *d), [e for i, e in enumerate(errors[:5]) if i != drop])
+        with self.subTest("roster errors together"):
+            self.assert_rejected(("--goal", "G", "--mode", "light", "--roster", "punk-05-atlas", "nobody", "nobody", *d),
+                                 ["roster has non-canonical ids: ['nobody', 'nobody']", "roster has duplicate ids",
+                                  self.SHAKA_RULE])
+        # The existing mission is reported last, after the option errors.
+        self.dir.mkdir()
+        (self.dir / "punk-records.json").write_text("{}", encoding="utf-8")
+        self.assert_rejected((*everything, *d), [*errors, f"a mission already exists in {self.dir}"])
+        self.assertEqual(self.listing(self.dir), {"punk-records.json": b"{}"})
+
+    def test_an_unreadable_goal_file_wins_over_every_option_error(self):
+        d = ("--mission-dir", str(self.dir))
+        bad = ("--draft-words", "0", "--max-iterations", "-1", "--search-limit", "-1", "--research-rounds", "0",
+               "--roster", "x", "x")
+        for name, path in unreadable_paths(self.root).items():
+            message = unreadable_error("goal", path)
+            for case, options in (("plain", ()), ("options", bad)):
+                with self.subTest(f"{name}, {case}"):
+                    self.assert_rejected(("--goal-file", path, "--mode", "light", *options, *d), [message])
+        self.dir.mkdir()
+        (self.dir / "punk-records.json").write_text("{}", encoding="utf-8")
+        missing = str(self.root / "missing.txt")
+        self.assert_rejected(("--goal-file", missing, "--mode", "light", *d), [unreadable_error("goal", missing)])
+
+    def test_an_empty_goal_file_is_reported_with_the_option_errors(self):
+        empty = self.write_file("empty.txt", b"\n")
+        self.assert_rejected(("--goal-file", empty, "--mode", "light", "--max-iterations", "-1",
+                              "--mission-dir", str(self.dir)), [self.EMPTY, "--max-iterations must be >= 0"])
+
+    def test_argparse_decides_first_what_it_can(self):
+        goal = self.write_file("goal.txt", b"G")
+        missing = str(self.root / "missing.txt")
+        d = ("--mission-dir", str(self.dir))
+        cells = {
+            "both goals": ("--goal", "G", "--goal-file", goal, "--mode", "light"),
+            "both goals, one unreadable": ("--goal", "G", "--goal-file", missing, "--mode", "light"),
+            "no goal": ("--mode", "light"),
+            "no mode": ("--goal", "G"),
+            "unknown mode": ("--goal", "G", "--mode", "huge"),
+            "mode in capitals": ("--goal", "G", "--mode", "Light"),
+            "unknown option": ("--goal", "G", "--mode", "light", "--nope"),
+            "max-iterations not a number": ("--goal", "G", "--mode", "light", "--max-iterations", "two"),
+            "research-rounds not a number": ("--goal", "G", "--mode", "light", "--research-rounds", "1.5"),
+            "search-limit not a number": ("--goal", "G", "--mode", "light", "--search-limit", ""),
+            "draft-words not a number": ("--goal", "G", "--mode", "light", "--draft-words", "x"),
+            "roster without ids": ("--goal", "G", "--mode", "light", "--roster"),
+            "empty goal and a bad mode": ("--goal", "", "--mode", "huge", "--max-iterations", "-1"),
+        }
+        for name, args in cells.items():
+            with self.subTest(name):
+                self.assert_rejected((*args, *d), [self.INVALID])
+        code, out, proc = self.init_cli("--goal", "G", "--goal-file", goal, "--mode", "light", *d)
+        self.assertIn(b"usage:", proc.stderr)
+
+    # -- the runtime files -----------------------------------------------
+    def broken_runtime(self, kind):
+        copy = self.root / f"runtime-{kind.replace(' ', '-')}"
+        if copy.exists():  # already broken this way
+            return copy
+        shutil.copytree(VEGAPUNK_DIR, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        target = {"missing roles": "roles.json", "corrupt roles": "roles.json", "roles not UTF-8": "roles.json",
+                  "missing records schema": "punk-records.schema.json",
+                  "corrupt event schema": "event.schema.json"}[kind]
+        if kind.startswith("missing"):
+            (copy / target).unlink()
+        else:
+            (copy / target).write_bytes(b"\xff\xfe" if "UTF-8" in kind else b"{ not json")
+        return copy
+
+    def test_a_broken_runtime_wins_over_the_goal_and_the_options(self):
+        missing = str(self.root / "missing.txt")
+        empty = self.write_file("empty.txt", b"")
+        for kind in ("missing roles", "corrupt roles", "roles not UTF-8", "missing records schema",
+                     "corrupt event schema"):
+            copy = self.broken_runtime(kind)
+            prefix = f"cannot load schemas/roles.json from {copy} (run generate_agents.py): "
+            cases = {
+                "valid": ("--goal", "G", "--mode", "light"),
+                "goal file missing": ("--goal-file", missing, "--mode", "light"),
+                "goal file empty": ("--goal-file", empty, "--mode", "light"),
+                "empty goal": ("--goal", "", "--mode", "light"),
+                "options and roster": ("--goal", "", "--mode", "light", "--max-iterations", "-1", "--roster", "x"),
+            }
+            for name, args in cases.items():
+                with self.subTest(f"{kind}, {name}"):
+                    before = self.listing()
+                    code, out, proc = self.init_cli(*args, "--mission-dir", str(self.dir),
+                                                    script=copy / "punk_records.py")
+                    self.assertEqual((code, list(out), out["ok"], len(out["errors"])),
+                                     (1, ["ok", "errors"], False, 1), out)
+                    self.assertTrue(out["errors"][0].startswith(prefix), out)
+                    self.assertFalse(self.dir.exists())
+                    self.assertEqual(self.listing(), before)
+        with self.subTest("the message of a missing file"):
+            copy = self.broken_runtime("missing roles")
+            with self.assertRaises(OSError) as caught:
+                (copy / "roles.json").read_text(encoding="utf-8")
+            code, out, proc = self.init_cli("--goal", "G", "--mode", "light", "--mission-dir", str(self.dir),
+                                            script=copy / "punk_records.py")
+            self.assertEqual((code, out), (1, {"ok": False, "errors": [
+                f"cannot load schemas/roles.json from {copy} (run generate_agents.py): {caught.exception}"]}))
+        with self.subTest("the message of a corrupt file"):
+            copy = self.broken_runtime("corrupt roles")
+            code, out, proc = self.init_cli("--goal", "G", "--mode", "light", "--mission-dir", str(self.dir),
+                                            script=copy / "punk_records.py")
+            self.assertEqual(out["errors"], [
+                f"cannot load schemas/roles.json from {copy} (run generate_agents.py): "
+                "Expecting property name enclosed in double quotes: line 1 column 3 (char 2)"])
+
+    # -- the goal text ---------------------------------------------------
+    def test_the_goal_text_of_a_file(self):
+        def decode_error(data):
+            with self.assertRaises(UnicodeDecodeError) as caught:
+                data.decode("utf-8")
+            return caught.exception
+
+        cells = (
+            ("empty", b"", None), ("blank", b" \t \n", None), ("a line break", b"\n", None),
+            ("a CRLF", b"\r\n", None), ("only spaces", b"   ", None), ("a no-break space", "\u00a0".encode(), None),
+            ("no final break", b"G", "G"), ("final LF", b"G\n", "G"), ("final CRLF", b"G\r\n", "G"),
+            ("two LF", b"G\n\n", "G\n"), ("two CRLF", b"G\r\n\r\n", "G\r\n"), ("LF then CRLF", b"G\n\r\n", "G\n"),
+            ("CRLF then LF", b"G\r\n\n", "G\r\n"), ("a lone CR", b"G\r", "G\r"),
+            ("inner breaks kept", b"A\n\nB\r\nC\n", "A\n\nB\r\nC"),
+            ("spaces around kept", b"  G  \n", "  G  "), ("leading break kept", b"\n  G", "\n  G"),
+            ("UTF-8", "café — ñ ✓\n".encode("utf-8"), "café — ñ ✓"),
+            ("quotes and backslashes", b'Say "hi" \\ there\n', 'Say "hi" \\ there'),
+            ("a BOM is kept", b"\xef\xbb\xbfG\n", "\ufeffG"),
+            ("a BOM alone is text", b"\xef\xbb\xbf", "\ufeff"),
+            ("a BOM and a break", b"\xef\xbb\xbf\n", "\ufeff"),
+            ("not UTF-8", b"caf\xe9", ValueError), ("UTF-16", "G".encode("utf-16"), ValueError),
+        )
+        for name, data, goal in cells:
+            path = self.write_file("goal.txt", data)
+            where = ("--mode", "light", "--mission-dir", str(self.dir))
+            with self.subTest(name):
+                if goal is None:
+                    self.assert_rejected(("--goal-file", path, *where), [self.EMPTY])
+                elif goal is ValueError:
+                    self.assert_rejected(("--goal-file", path, *where),
+                                         [f"cannot read goal from {path}: {decode_error(data)}"])
+                else:
+                    result = self.init_cli("--goal-file", path, "--mission-id", "m1", *where)
+                    self.assert_started(result, self.dir, mission_id="m1", goal=goal, mode="light")
+                    shutil.rmtree(self.dir)
+
+    def test_the_goal_text_of_an_argument(self):
+        cells = (
+            ("", None), (" ", None), ("\n", None), ("\t\r\n ", None), ("\u00a0", None),
+            ("G", "G"), ("G\n", "G\n"), ("G\r\n", "G\r\n"), ("  G  ", "  G  "), ("\nG", "\nG"),
+            ("café — ñ ✓", "café — ñ ✓"), ("\ufeffG", "\ufeffG"), ("\ufeff", "\ufeff"),
+            ('Say "hi" \\ there', 'Say "hi" \\ there'), ("## Constraints\n- sneaky", "## Constraints\n- sneaky"),
+        )
+        for text, goal in cells:
+            where = ("--mode", "light", "--mission-dir", str(self.dir))
+            with self.subTest(repr(text)):
+                if goal is None:
+                    self.assert_rejected(("--goal", text, *where), [self.EMPTY])
+                else:
+                    result = self.init_cli("--goal", text, "--mission-id", "m1", *where)
+                    self.assert_started(result, self.dir, mission_id="m1", goal=goal, mode="light")
+                    shutil.rmtree(self.dir)
+
+    def test_a_goal_file_is_found_from_the_working_folder(self):
+        self.write_file("goal.txt", b"From here\n")
+        result = self.init_cli("--goal-file", "goal.txt", "--mode", "light", "--mission-id", "m1",
+                               "--mission-dir", str(self.dir))
+        self.assert_started(result, self.dir, mission_id="m1", goal="From here", mode="light")
+
+    # -- an existing folder ----------------------------------------------
+    def test_a_folder_that_exists(self):
+        args = ("--goal", "G", "--mode", "light", "--mission-id", "m1", "--mission-dir", str(self.dir))
+        message = f"a mission already exists in {self.dir}"
+        with self.subTest("empty folder"):
+            self.dir.mkdir()
+            self.assert_started(self.init_cli(*args), self.dir, mission_id="m1", goal="G", mode="light")
+            shutil.rmtree(self.dir)
+        with self.subTest("another file in it"):
+            self.dir.mkdir()
+            (self.dir / "notes.txt").write_text("keep me", encoding="utf-8")
+            self.assert_started(self.init_cli(*args), self.dir, mission_id="m1", goal="G", mode="light",
+                                extra=("notes.txt",))
+            self.assertEqual((self.dir / "notes.txt").read_text(encoding="utf-8"), "keep me")
+            shutil.rmtree(self.dir)
+        with self.subTest("left-over events and engine files"):
+            self.dir.mkdir()
+            (self.dir / "events.jsonl").write_text("old\n", encoding="utf-8")
+            (self.dir / "engine.json").write_text("old", encoding="utf-8")
+            self.assert_started(self.init_cli(*args), self.dir, mission_id="m1", goal="G", mode="light")
+            shutil.rmtree(self.dir)
+        with self.subTest("a left-over context file is not overwritten"):
+            (self.dir / "contexts").mkdir(parents=True)
+            (self.dir / "contexts" / "01-punk-03-edison.json").write_text("old", encoding="utf-8")
+            code, out, proc = self.init_cli(*args)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(Path(out["next"]["context_file"]).name, "02-punk-03-edison.json")
+            self.assertEqual((self.dir / "contexts" / "01-punk-03-edison.json").read_text(encoding="utf-8"), "old")
+            shutil.rmtree(self.dir)
+        with self.subTest("a mission is there"):
+            self.dir.mkdir()
+            (self.dir / "punk-records.json").write_text("{}", encoding="utf-8")
+            self.assert_rejected(args, [message])
+            self.assertEqual(self.listing(self.dir), {"punk-records.json": b"{}"})
+            shutil.rmtree(self.dir)
+        with self.subTest("a folder named like the records file"):
+            (self.dir / "punk-records.json").mkdir(parents=True)
+            self.assert_rejected(args, [message])
+            shutil.rmtree(self.dir)
+        with self.subTest("a file where the contexts folder goes"):
+            self.dir.mkdir()
+            (self.dir / "contexts").write_text("x", encoding="utf-8")
+            code, out, proc = self.init_cli(*args)
+            self.assertEqual((code, list(out), out["ok"], len(out["errors"])), (1, ["ok", "errors"], False, 1))
+            self.assertTrue(out["errors"][0].startswith("unexpected error: FileExistsError: "), out)
+            # The records are already committed when the context file is written: the mission stays.
+            self.assertEqual(sorted(self.listing(self.dir)),
+                             ["contexts", "engine.json", "events.jsonl", "punk-records.json"])
+            self.assert_rejected(args, [message])
+            shutil.rmtree(self.dir)
+
+    def test_the_second_init_in_the_default_folder_names_a_relative_path(self):
+        args = ("--goal", "G", "--mode", "light", "--mission-id", "m1")
+        self.assertEqual(self.init_cli(*args)[0], 0)
+        shown = str(Path(".vegapunk") / "missions" / "m1")
+        self.assert_rejected(args, [f"a mission already exists in {shown}"])
+
+    def test_the_same_id_in_another_working_folder_is_another_mission(self):
+        other = self.root / "other"
+        other.mkdir()
+        args = ("--goal", "G", "--mode", "light", "--mission-id", "m1")
+        self.assertEqual(self.init_cli(*args)[0], 0)
+        self.assert_started(self.init_cli(*args, cwd=other), other / ".vegapunk" / "missions" / "m1",
+                            mission_id="m1", goal="G", mode="light", shown=str(Path(".vegapunk") / "missions" / "m1"))
 
 
 if __name__ == "__main__":
