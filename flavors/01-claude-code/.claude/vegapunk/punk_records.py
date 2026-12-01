@@ -104,6 +104,7 @@ from punk_core.actions import (
     record_flag,
     abort_mission,
     decide,
+    append_drafts,
 )
 
 
@@ -237,65 +238,9 @@ def read_draft_text(source: str) -> str:
 
 
 def cmd_append(args) -> dict:
-    directory = resolve_dir(args)
-    m, records_schema, event_schema = load_mission(directory)
-    drafts = validate_drafts(m, read_draft_text(args.draft_file))
-
-    phase, actor = m.phase, m.actor_for(m.phase)
-    written = []
-    for d in drafts:
-        written.append(m.add_record(d["author"], d["type"], d["content"], d["refs"], d))
-    m.add_event("satellite_idle", actor, {"phase": phase})
-
-    refusal = next((r for r in written if r["type"] == "refusal"), None)
-    # Any ops_log that says "not ready" holds the mission, whatever the others say.
-    not_ready = next((r for r in reversed(written) if r["type"] == "ops_log" and not r["ready_to_close"]), None)
-    main_rec = next((r for r in written if r["type"] == PHASE_PRODUCES[phase]), None)
-    if refusal:  # the phase is not completed: stop and wait for stella
-        m.add_event(
-            "hitl_requested",
-            "system",
-            {"kind": "refusal", "reason": refusal["reason"], "record_id": refusal["id"]},
-        )
-    elif not_ready:  # only stella may close a mission that is not ready
-        m.add_event(
-            "hitl_requested",
-            "system",
-            {
-                "kind": "ops_not_ready",
-                "reason": "punk-06-york reports that the mission is not ready to close.",
-                "record_id": not_ready["id"],
-            },
-        )
-    elif (
-        phase == "RESEARCH"
-        and m.doc["state"]["research_round"] < m.doc["mission"]["research_rounds"]
-        and any(r.get("gaps") for r in written)  # only the findings of this append
-    ):
-        m.go("RESEARCH")  # a new entry; state.iteration is not touched
-    elif phase == "CRITIQUE":
-        revise = (
-            main_rec["blocking"]
-            and m.iteration < m.max_iterations
-            and "punk-03-edison" in m.roster  # REVISION is skipped without its satellite
-        )
-        m.go("REVISION" if revise else "VERDICT")
-    elif phase == "REVISION":
-        m.go("CRITIQUE" if "punk-02-lilith" in m.roster else "VERDICT")
-    elif phase == "VERDICT":
-        value = main_rec["verdict"]
-        if value == "REJECTED":
-            m.terminate("FAILED", "mission_failed", f"Verdict REJECTED ({main_rec['id']})",
-                        {"record_id": main_rec["id"]})
-        elif value == "NEEDS_REVISION":
-            m.go("REVISION")
-        else:
-            m.go(m.next_linear("VERDICT"))
-    else:
-        m.go(m.next_linear(phase))
-
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "records": [r["id"] for r in written], "next": m.next_info(with_context=True)}
+    return append_drafts(
+        resolve_dir(args), runtime_dir=HERE, drafts=lambda: read_draft_text(args.draft_file)
+    )
 
 
 def read_note_file(source: str, kind: str = "note") -> str:

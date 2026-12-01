@@ -4658,5 +4658,180 @@ class AppendTests(OpsBase):
                           "confidence", "provenance", "sources", "gaps", "created_at"])
 
 
+class AppendApiTests(OpsBase):
+    """punk_core.actions.append_drafts called directly, without argparse, does what the CLI does."""
+
+    prepare = AppendTests.prepare
+    reach = AppendTests.reach
+    text_file = DecideTests.text_file
+    two_copies = ActionsApiTests.two_copies
+    comparable_files = ActionsApiTests.comparable_files
+    comparable_response = ActionsApiTests.comparable_response
+    assert_same_effect = ActionsApiTests.assert_same_effect
+    EDISON, LILITH, SHAKA = AppendTests.EDISON, AppendTests.LILITH, AppendTests.SHAKA
+    PYTHAGORAS, ATLAS, YORK = AppendTests.PYTHAGORAS, AppendTests.ATLAS, AppendTests.YORK
+    GOOD = AppendTests.GOOD
+
+    def call(self, folder, drafts):
+        return punk_actions.append_drafts(folder, runtime_dir=VEGAPUNK_DIR, drafts=drafts)
+
+    def assert_same_delivery(self, drafts):
+        """The text as a str and as a callable, each against the CLI reading it from a file."""
+        mission = self.dir
+        text = json.dumps(drafts)
+        path = self.text_file(text.encode("utf-8"), "drafts.json")
+        for source in (text, lambda: text):
+            self.dir = mission
+            self.assert_same_effect(("append", "--draft-file", path), lambda folder: self.call(folder, source))
+            for side in ("cli", "api"):
+                shutil.rmtree(Path(self._tmp.name).resolve() / f"append-{side}")
+        self.dir = mission
+
+    def test_direct_append_equals_the_cli(self):
+        e, li, s, p, a, y = self.EDISON, self.LILITH, self.SHAKA, self.PYTHAGORAS, self.ATLAS, self.YORK
+        gaps = draft(p, "finding", gaps=[{"question": "Which?", "why_needed": "To choose."}])
+        calm, blocking = draft(li, "critique", blocking=False), draft(li, "critique", blocking=True)
+        approved = draft(s, "verdict", verdict="APPROVED")
+        ready, missing = draft(y, "ops_log"), draft(y, "ops_log", ready_to_close=False)
+        cells = (
+            ("research", [draft(p, "finding")]),
+            ("research", [gaps]),
+            ("research, rounds left", [gaps]),
+            ("ideation, with lilith", [draft(e, "proposal")]),
+            ("ideation", [draft(e, "proposal", "Revisión — señal.")]),
+            ("critique", [calm]),
+            ("critique", [blocking]),
+            ("critique, no iterations", [blocking]),
+            ("critique, no edison", [blocking]),
+            ("revision, with lilith", [draft(e, "revision")]),
+            ("revision", [draft(e, "revision")]),
+            ("verdict", [approved]),
+            ("verdict, hitl", [approved]),
+            ("verdict, atlas", [approved]),
+            ("verdict, york", [approved]),
+            ("verdict", [draft(s, "verdict", verdict="NEEDS_REVISION"), draft(s, "flag", refs=["r-002"])]),
+            ("verdict", [draft(s, "verdict", verdict="REJECTED")]),
+            ("execution", [draft(a, "artifact")]),
+            ("execution, york", [draft(a, "artifact")]),
+            ("operations", [ready]),
+            ("operations", [missing, ready]),
+            ("research, rounds left", [refusal(p)]),
+            ("ideation", [draft(e, "note"), refusal(e), draft(e, "flag", refs=["r-001"])]),
+            ("critique", [refusal(li)]),
+            ("revision", [refusal(e)]),
+            ("verdict", [refusal(s)]),
+            ("execution", [refusal(a)]),
+            ("operations", [refusal(y)]),
+        )
+        for number, (where, drafts) in enumerate(cells):
+            with self.subTest(number, where=where):
+                self.reach(where)
+                self.assert_same_delivery(drafts)
+        for number, drafts in enumerate(([refusal(e)], [draft(e, "proposal")])):
+            with self.subTest("retry", drafts=drafts[0]["type"]):
+                self.reach("ideation")
+                self.refuse()
+                self.reactivate()
+                self.assert_same_delivery(drafts)
+
+    def assert_same_rejection(self, text):
+        before = self.snapshot() if self.dir.exists() else None
+        code, out = self.run_cli("append", "--draft-file", "-", stdin=text)
+        self.assertEqual(code, 1, out)
+        for source in (text, lambda: text):
+            with self.assertRaises(punk_actions.EngineError) as caught:
+                self.call(self.dir, source)
+            self.assertEqual(caught.exception.errors, out["errors"])
+        self.assertEqual(self.snapshot() if self.dir.exists() else None, before)
+
+    def test_direct_append_rejects_like_the_cli(self):
+        texts = {
+            "valid": self.GOOD,
+            "empty": "",
+            "blank": "  ",
+            "garbage": "garbage",
+            "empty array": "[]",
+            "wrong author": json.dumps([draft(self.LILITH, "critique", blocking=False)]),
+        }
+        for state in ("no mission", "completed", "aborted", "incomplete", "failed", "approval pause",
+                      "refusal pause", "reactivation used", "ops_not_ready pause", "no satellite"):
+            self.prepare(state)
+            for name, text in texts.items():
+                with self.subTest(state, text=name):
+                    self.assert_same_rejection(text)
+        self.prepare("active")
+        edison = draft(self.EDISON, "proposal")
+        invalid = (
+            ["x"],
+            [{**edison, "id": "i", "zz": 1}],
+            [{}],
+            [{**edison, "author": 5}],
+            [{**edison, "type": 5}],
+            [draft(self.EDISON, "approval")],
+            [{**edison, "content": 1}, {**edison, "refs": ["r-009"]}],
+            [refusal(self.EDISON), edison],
+            [{**edison, "confidence": 7}],  # only the schema rejects it
+        )
+        for name, text in [(n, t) for n, t in texts.items() if n != "valid"] + [
+                (json.dumps(d), json.dumps(d)) for d in invalid]:
+            with self.subTest("active", text=name):
+                self.assert_same_rejection(text)
+
+    def test_an_append_callable_runs_once_after_the_mission_loads(self):
+        calls = []
+
+        def source():
+            calls.append(None)
+            return self.GOOD
+
+        def forbidden():
+            calls.append(None)
+            raise AssertionError("the drafts must not be read")
+
+        def unreadable():
+            calls.append(None)
+            raise punk_actions.EngineError("cannot read drafts from x: boom")
+
+        nowhere = Path(self._tmp.name) / "nowhere"
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            self.call(nowhere, forbidden)
+        self.assertTrue(caught.exception.errors[0].startswith("cannot load mission from "), caught.exception.errors)
+        self.assertEqual(calls, [])
+        self.assertFalse(nowhere.exists())
+        # The text is taken before the state, the pause and the phase are checked, as the CLI does.
+        for state, message in (
+            ("completed", "mission is completed; nothing can be appended"),
+            ("aborted", "mission is aborted; nothing can be appended"),
+            ("approval pause", "mission paused: waiting for stella's decision (kind: approval)"),
+            ("refusal pause", PAUSED),
+            ("ops_not_ready pause", OPS_PAUSED),
+            ("no satellite", "phase DEFINED takes no satellite drafts"),
+        ):
+            self.prepare(state)
+            before = self.snapshot()
+            for read, expected in ((source, message), (unreadable, "cannot read drafts from x: boom")):
+                with self.subTest(state, read=read.__name__):
+                    calls.clear()
+                    with self.assertRaises(punk_actions.EngineError) as caught:
+                        self.call(self.dir, read)
+                    self.assertEqual(caught.exception.errors, [expected])
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(self.snapshot(), before)
+        self.prepare("active")
+        before = self.snapshot()
+        with self.subTest("rejected drafts"):
+            calls.clear()
+            with self.assertRaises(punk_actions.EngineError):
+                self.call(self.dir, lambda: calls.append(None) or "[]")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(self.snapshot(), before)
+        with self.subTest("valid"):
+            calls.clear()
+            out = self.call(self.dir, source)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(out["records"], ["r-002"])
+            self.assertEqual(self.doc()["records"][-1]["content"], "C")
+
+
 if __name__ == "__main__":
     unittest.main()
