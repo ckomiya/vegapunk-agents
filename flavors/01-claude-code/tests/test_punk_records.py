@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -5374,6 +5375,259 @@ class InitCommandTests(Base):
         self.assertEqual(self.init_cli(*args)[0], 0)
         self.assert_started(self.init_cli(*args, cwd=other), other / ".vegapunk" / "missions" / "m1",
                             mission_id="m1", goal="G", mode="light", shown=str(Path(".vegapunk") / "missions" / "m1"))
+
+
+class InitApiTests(Base):
+    """punk_core.actions.init_mission called directly, without argparse, does what the CLI does."""
+
+    SATELLITES = InitCommandTests.SATELLITES
+    EMPTY = InitCommandTests.EMPTY
+    SHAKA_RULE = InitCommandTests.SHAKA_RULE
+    init_cli = InitCommandTests.init_cli
+    listing = InitCommandTests.listing
+    folders = InitCommandTests.folders
+    write_file = InitCommandTests.write_file
+    broken_runtime = InitCommandTests.broken_runtime
+    STAMP = InitCommandTests.STAMP
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self._tmp.name).resolve()
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.by_cli, self.by_api = (self.root / side / "mission" for side in ("cli", "api"))
+
+    # -- helpers ---------------------------------------------------------
+    @staticmethod
+    def cli_args(goal, mode, roster=None, constraints=(), done_criteria=(), max_iterations=None,
+                 research_rounds=None, hitl_after_verdict=False, search_limit=None, draft_words=None):
+        args = ["--goal", goal, "--mode", mode]
+        if roster:
+            args += ["--roster", *roster]
+        for c in constraints:
+            args += ["--constraint", c]
+        for c in done_criteria:
+            args += ["--done-criterion", c]
+        for option, value in (("--max-iterations", max_iterations), ("--research-rounds", research_rounds),
+                              ("--search-limit", search_limit), ("--draft-words", draft_words)):
+            if value is not None:
+                args += [option, str(value)]
+        return args + (["--hitl-after-verdict"] if hitl_after_verdict else [])
+
+    def call(self, folder, *, runtime_dir=VEGAPUNK_DIR, **kwargs):
+        return punk_actions.init_mission(folder, runtime_dir=runtime_dir, **kwargs)
+
+    def comparable_files(self, folder):
+        """Every file of the mission, with only the time stamps replaced."""
+        return {name: re.sub(rf'("(?:ts|created_at|updated_at)": ?)"{self.STAMP}"', r'\1"<TS>"', data.decode("utf-8"))
+                for name, data in self.listing(folder).items()}
+
+    def comparable_response(self, out, folder):
+        """The folder and the context hash depend on the run: check them, then replace them."""
+        nxt = dict(out["next"])
+        path = Path(nxt["context_file"])
+        self.assertEqual(path.parent, folder / "contexts")
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), nxt["context_sha256"])
+        nxt.update(context_file=path.name, context_sha256="<SHA256>")
+        self.assertEqual(out["mission_dir"], str(folder))
+        return {**out, "mission_dir": "<DIR>", "next": nxt}
+
+    def assert_same_start(self, cli, api, mission_id="m1"):
+        """The CLI and the direct call, each in its own folder, answer and write the same."""
+        code, out, proc = self.init_cli(*cli, "--mission-id", mission_id, "--mission-dir", str(self.by_cli))
+        self.assertEqual(code, 0, out)
+        direct = self.call(self.by_api, mission_id=mission_id, **api)
+        expected, actual = self.comparable_response(out, self.by_cli), self.comparable_response(direct, self.by_api)
+        self.assertEqual(actual, expected)
+        self.assertEqual((list(actual), list(actual["next"])), (list(expected), list(expected["next"])))
+        self.assertEqual(self.comparable_files(self.by_api), self.comparable_files(self.by_cli))
+        for folder in (self.by_cli, self.by_api):
+            shutil.rmtree(folder)
+
+    def assert_same_rejection(self, cli, api, *, script=None, runtime_dir=VEGAPUNK_DIR):
+        """The direct call raises what the CLI answers, and writes nothing."""
+        before = (self.listing(), self.folders())
+        code, out, proc = self.init_cli(*cli, "--mission-dir", str(self.by_cli), script=script)
+        self.assertEqual((code, out["ok"]), (1, False), out)
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            self.call(self.by_api, runtime_dir=runtime_dir, mission_id="m1", **api)
+        self.assertEqual(caught.exception.errors, out["errors"])
+        self.assertEqual((self.listing(), self.folders()), before)
+        self.assertFalse(self.by_api.exists())
+
+    def cells(self):
+        s = self.SATELLITES
+        shaka, lilith, edison, pythagoras, atlas, york = s
+        base = lambda **kw: {"goal": "G", "mode": "light", **kw}  # noqa: E731
+        return (
+            base(), base(mode="standard"), base(mode="full"),
+            base(roster=[shaka]), base(mode="standard", roster=[shaka, york]), base(mode="full", roster=[shaka, atlas]),
+            base(roster=[shaka, lilith]), base(roster=[pythagoras, shaka]), base(roster=[edison, shaka]),
+            base(mode="standard", roster=list(reversed(s))),
+            base(max_iterations=0), base(max_iterations=7), base(research_rounds=3), base(search_limit=0),
+            base(search_limit=9), base(draft_words=1), base(draft_words=777), base(hitl_after_verdict=True),
+            base(constraints=["b", "a"], done_criteria=["z", "a"]),
+            base(constraints=["x\ny"], done_criteria=["a\nb"]),
+            base(constraints=[""], done_criteria=[""]),
+            base(goal="Revisión — señal ✓", constraints=["ñ"]),
+            base(goal="G\n"), base(goal="  G  "), base(goal="﻿G"),
+            base(mode="standard", max_iterations=3, research_rounds=2, search_limit=5, draft_words=99,
+                 hitl_after_verdict=True, constraints=["c"], done_criteria=["d"],
+                 roster=[pythagoras, edison, lilith, shaka, atlas]),
+        )
+
+    # -- same effects ----------------------------------------------------
+    def test_direct_init_equals_the_cli(self):
+        for number, cell in enumerate(self.cells()):
+            with self.subTest(number, mode=cell["mode"]):
+                api = dict(cell)
+                self.assert_same_start(self.cli_args(**cell), api)
+
+    def test_a_goal_callable_equals_a_goal_file(self):
+        cells = ((b"G", "G"), (b"G\n", "G"), (b"G\r\n", "G"), (b"G\n\n", "G\n"), ("café — ñ\n".encode(), "café — ñ"),
+                 (b"\xef\xbb\xbfG\n", "﻿G"), (b"  G  ", "  G  "))
+        for data, text in cells:
+            path = self.write_file("goal.txt", data)
+            with self.subTest(data):
+                self.assert_same_start(["--goal-file", path, "--mode", "standard"], {"goal": lambda: text, "mode": "standard"})
+
+    def test_the_default_id_and_folder_equal_the_cli(self):
+        code, out, proc = self.init_cli("--goal", "G", "--mode", "full")
+        self.assertEqual(code, 0, out)
+        mission_id = out["mission_id"]
+        direct = self.call(self.root / "api" / "mission", mission_id=mission_id, goal="G", mode="full")
+        folder = self.work / ".vegapunk" / "missions" / mission_id
+        expected = {**self.comparable_response({**out, "mission_dir": str(folder)}, folder), "mission_id": "<ID>"}
+        actual = {**self.comparable_response(direct, self.root / "api" / "mission"), "mission_id": "<ID>"}
+        self.assertEqual(actual, expected)
+        files = lambda folder: {k: v.replace(mission_id, "<ID>") for k, v in self.comparable_files(folder).items()}  # noqa: E731
+        self.assertEqual(files(self.root / "api" / "mission"), files(folder))
+
+    def test_the_defaults_of_the_direct_call_are_the_ones_of_the_cli(self):
+        parsed = punk_records.build_parser().parse_args(["init", "--goal", "G", "--mode", "light"])
+        defaults = {name: p.default for name, p in inspect.signature(punk_actions.init_mission).parameters.items()}
+        self.assertEqual(defaults["max_iterations"], parsed.max_iterations)
+        self.assertEqual(defaults["research_rounds"], parsed.research_rounds)
+        self.assertEqual(defaults["search_limit"], parsed.search_limit)
+        self.assertEqual(defaults["draft_words"], parsed.draft_words)
+        self.assertEqual(defaults["hitl_after_verdict"], parsed.hitl_after_verdict)
+        self.assertEqual(defaults["roster"], parsed.roster)
+        self.assertEqual(list(defaults["constraints"] or []), list(parsed.constraint or []))
+        self.assertEqual(list(defaults["done_criteria"] or []), list(parsed.done_criterion or []))
+        self.assertEqual((defaults["max_iterations"], defaults["research_rounds"], defaults["search_limit"],
+                          defaults["draft_words"], defaults["hitl_after_verdict"]), (2, 1, 3, 250, False))
+
+    # -- same rejections -------------------------------------------------
+    def test_direct_init_rejects_like_the_cli(self):
+        shaka, lilith, edison = self.SATELLITES[:3]
+        bad = {"draft_words": 0, "max_iterations": -1, "search_limit": -1, "research_rounds": 0}
+        cells = (
+            {"goal": "", "mode": "light"}, {"goal": " \n", "mode": "light"}, {"goal": " ", "mode": "light"},
+            {"goal": "G", "mode": "light", "draft_words": 0}, {"goal": "G", "mode": "light", "draft_words": -5},
+            {"goal": "G", "mode": "light", "max_iterations": -1}, {"goal": "G", "mode": "light", "search_limit": -1},
+            {"goal": "G", "mode": "light", "research_rounds": 0}, {"goal": "G", "mode": "light", "research_rounds": -3},
+            {"goal": "G", "mode": "light", "roster": [shaka, "punk-07-nobody"]},
+            {"goal": "G", "mode": "light", "roster": ["zeta", shaka, "alpha"]},
+            {"goal": "G", "mode": "light", "roster": [shaka, edison, shaka]},
+            {"goal": "G", "mode": "light", "roster": [edison, lilith]},
+            {"goal": "G", "mode": "light", "roster": [edison]},
+            {"goal": "", "mode": "light", **bad, "roster": ["x", "x"]},
+            {"goal": "G", "mode": "light", **bad, "roster": [edison, edison]},
+        )
+        for number, cell in enumerate(cells):
+            with self.subTest(number):
+                self.assert_same_rejection(self.cli_args(**cell), cell)
+                if isinstance(cell["goal"], str):  # the same text as a callable
+                    self.assert_same_rejection(self.cli_args(**cell), {**cell, "goal": lambda cell=cell: cell["goal"]})
+
+    def test_direct_init_rejects_an_existing_mission_like_the_cli(self):
+        for folder in (self.by_cli, self.by_api):
+            folder.mkdir(parents=True)
+            (folder / "punk-records.json").write_text("{}", encoding="utf-8")
+        code, out, proc = self.init_cli(*self.cli_args("G", "light"), "--mission-dir", str(self.by_cli))
+        self.assertEqual((code, out), (1, {"ok": False, "errors": [f"a mission already exists in {self.by_cli}"]}))
+        for goal in ("G", lambda: "G"):
+            with self.assertRaises(punk_actions.EngineError) as caught:
+                self.call(self.by_api, mission_id="m1", goal=goal, mode="light")
+            self.assertEqual(caught.exception.errors, [f"a mission already exists in {self.by_api}"])
+            self.assertEqual(self.listing(self.by_api), {"punk-records.json": b"{}"})
+
+    def test_direct_init_rejects_a_broken_runtime_like_the_cli(self):
+        for kind in ("missing roles", "corrupt roles", "roles not UTF-8", "missing records schema",
+                     "corrupt event schema"):
+            copy = self.broken_runtime(kind)
+            with self.subTest(kind):
+                self.assert_same_rejection(self.cli_args("G", "light"), {"goal": "G", "mode": "light"},
+                                           script=copy / "punk_records.py", runtime_dir=copy)
+
+    # -- when the goal callable runs -------------------------------------
+    def test_a_goal_callable_runs_once_after_the_runtime_loads(self):
+        calls = []
+
+        def source(text="G"):
+            def read():
+                calls.append(None)
+                return text
+            return read
+
+        def unreadable():
+            calls.append(None)
+            raise punk_actions.EngineError("cannot read goal from x: boom")
+
+        def forbidden():
+            calls.append(None)
+            raise AssertionError("the goal must not be read")
+
+        def rejected(goal, expected, **kwargs):
+            calls.clear()
+            files, folders = self.listing(), self.folders()
+            with self.assertRaises(punk_actions.EngineError) as caught:
+                self.call(self.by_api, mission_id="m1", goal=goal, mode="light", **kwargs)
+            self.assertEqual(caught.exception.errors, expected)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual((self.listing(), self.folders()), (files, folders))
+
+        with self.subTest("broken runtime"):
+            copy = self.broken_runtime("missing roles")
+            for goal in (forbidden, unreadable, source("")):
+                calls.clear()
+                with self.assertRaises(punk_actions.EngineError) as caught:
+                    self.call(self.by_api, runtime_dir=copy, mission_id="m1", goal=goal, mode="light",
+                              draft_words=0, roster=["x"])
+                self.assertEqual(len(caught.exception.errors), 1)
+                self.assertTrue(caught.exception.errors[0].startswith(
+                    f"cannot load schemas/roles.json from {copy} (run generate_agents.py): "))
+                self.assertEqual(calls, [])
+            self.assertFalse(self.by_api.exists())
+        with self.subTest("an unreadable goal wins over the option errors"):
+            rejected(unreadable, ["cannot read goal from x: boom"], draft_words=0, max_iterations=-1, roster=["x", "x"])
+        with self.subTest("an empty goal is listed with the option errors"):
+            rejected(source(""), [self.EMPTY, "--draft-words must be > 0"], draft_words=0)
+            rejected(source(" \n"), [self.EMPTY])
+        with self.subTest("invalid options"):
+            rejected(source(), ["--max-iterations must be >= 0"], max_iterations=-1)
+            rejected(source(), ["roster has duplicate ids"], roster=[self.SATELLITES[0], self.SATELLITES[0]])
+        with self.subTest("an existing mission"):
+            self.by_api.mkdir(parents=True)
+            (self.by_api / "punk-records.json").write_text("{}", encoding="utf-8")
+            rejected(source(), [f"a mission already exists in {self.by_api}"])
+            shutil.rmtree(self.by_api)
+        with self.subTest("a valid start reads the goal exactly once"):
+            calls.clear()
+            out = self.call(self.by_api, mission_id="m1", goal=source("From the callable."), mode="light")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(out["mission_id"], "m1")
+            doc = json.loads((self.by_api / "punk-records.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["mission"]["goal"], "From the callable.")
+            self.assertTrue(doc["records"][0]["content"].startswith("## Outcome\nFrom the callable.\n\n"))
+
+    def test_a_goal_str_is_never_stripped_or_decoded(self):
+        for text in ("G\n", "  G  ", "﻿G", "G\r\n"):
+            with self.subTest(repr(text)):
+                self.call(self.by_api, mission_id="m1", goal=text, mode="light")
+                doc = json.loads((self.by_api / "punk-records.json").read_text(encoding="utf-8"))
+                self.assertEqual(doc["mission"]["goal"], text)
+                shutil.rmtree(self.by_api)
 
 
 if __name__ == "__main__":

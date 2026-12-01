@@ -105,6 +105,7 @@ from punk_core.actions import (
     abort_mission,
     decide,
     append_drafts,
+    init_mission,
 )
 
 
@@ -146,86 +147,15 @@ def resolve_dir(args) -> Path:
 
 
 def cmd_init(args) -> dict:
-    records_schema, event_schema, roles = load_runtime_files()
-    errors = []
-    if args.goal_file is not None:
-        try:
-            goal = Path(args.goal_file).read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise EngineError(f"cannot read goal from {args.goal_file}: {exc}") from None
-        if goal.endswith("\r\n"):  # drop only the final line break of the file
-            goal = goal[:-2]
-        elif goal.endswith("\n"):
-            goal = goal[:-1]
-    else:
-        goal = args.goal
-    if not goal.strip():
-        errors.append("the goal must not be empty")
-    if args.draft_words <= 0:
-        errors.append("--draft-words must be > 0")
-    if args.max_iterations < 0:
-        errors.append("--max-iterations must be >= 0")
-    if args.search_limit < 0:
-        errors.append("--search-limit must be >= 0")
-    if args.research_rounds < 1:
-        errors.append("--research-rounds must be >= 1")
-    roster = list(args.roster) if args.roster else list(DEFAULT_ROSTERS[args.mode])
-    bad = [r for r in roster if r not in SATELLITES]
-    if bad:
-        errors.append(f"roster has non-canonical ids: {bad}")
-    if len(set(roster)) != len(roster):
-        errors.append("roster has duplicate ids")
-    if "punk-01-shaka" not in roster:
-        errors.append("roster must include punk-01-shaka (only Shaka issues verdicts)")
     mission_id = args.mission_id or datetime.now(timezone.utc).strftime("mission-%Y%m%d-%H%M%S")
     directory = Path(args.mission_dir) if args.mission_dir else Path(".vegapunk") / "missions" / mission_id
-    if (directory / RECORDS_FILE).exists():
-        errors.append(f"a mission already exists in {directory}")
-    if errors:
-        raise EngineError(errors)
-
-    ts = now()
-    doc = {
-        "schema_version": SCHEMA_VERSION,
-        "mission": {
-            "id": mission_id,
-            "goal": goal,
-            "mode": args.mode,
-            "roster": roster,
-            "constraints": list(args.constraint or []),
-            "max_iterations": args.max_iterations,
-            "research_rounds": args.research_rounds,
-            "created_at": ts,
-        },
-        "state": {"phase": "DEFINED", "iteration": 0, "research_round": 0, "status": "active", "updated_at": ts},
-        "records": [],
-    }
-    engine = {
-        "$comment": "Flavor-only settings, not part of the core specification.",
-        "hitl_after_verdict": bool(args.hitl_after_verdict),
-        "search_limit": args.search_limit,
-        "draft_words": args.draft_words,
-    }
-    m = Mission(directory, doc, [], engine, roles)
-    m.ts = ts
-    m.add_event("mission_started", "stella", {"mode": args.mode, "roster": roster})
-    constraints = "\n".join(f"- {c}" for c in doc["mission"]["constraints"]) or "None."
-    criteria = "\n".join(f"- {c}" for c in (args.done_criterion or [])) or "None."
-    m.add_record(
-        "stella",
-        "goal",
-        f"## Outcome\n{goal}\n\n## Constraints\n{constraints}\n\n## Done-criteria\n{criteria}",
-        [],
-        {},
+    goal = args.goal if args.goal_file is None else lambda: read_note_file(args.goal_file, "goal")
+    return init_mission(
+        directory, runtime_dir=HERE, mission_id=mission_id, goal=goal, mode=args.mode, roster=args.roster,
+        constraints=args.constraint, done_criteria=args.done_criterion, max_iterations=args.max_iterations,
+        research_rounds=args.research_rounds, hitl_after_verdict=args.hitl_after_verdict,
+        search_limit=args.search_limit, draft_words=args.draft_words,
     )
-    m.go(m.next_linear("DEFINED"))
-    commit(m, records_schema, event_schema, {directory / ENGINE_FILE: dump_json(engine)})
-    return {
-        "ok": True,
-        "mission_id": mission_id,
-        "mission_dir": str(directory),
-        "next": m.next_info(with_context=True),
-    }
 
 
 def read_draft_text(source: str) -> str:

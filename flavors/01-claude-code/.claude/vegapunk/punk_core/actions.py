@@ -8,9 +8,21 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from punk_core.protocol import PHASE_PRODUCES, EngineError
+from punk_core.protocol import (
+    PHASE_PRODUCES,
+    RECORDS_FILE,
+    ENGINE_FILE,
+    SCHEMA_VERSION,
+    SATELLITES,
+    DEFAULT_ROSTERS,
+    DEFAULT_SEARCH_LIMIT,
+    DEFAULT_RESEARCH_ROUNDS,
+    DRAFT_WORDS,
+    EngineError,
+)
+from punk_core.storage import now, dump_json, load_runtime_files
 from punk_core.drafts import validate_drafts
-from punk_core.mission import load_mission, commit
+from punk_core.mission import Mission, load_mission, commit
 
 # A text, or a callable returning it. A callable runs only once the mission can take the record.
 TextSource = str | Callable[[], str]
@@ -206,3 +218,90 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
 
     commit(m, records_schema, event_schema)
     return {"ok": True, "records": [r["id"] for r in written], "next": m.next_info(with_context=True)}
+
+
+# The goal callable runs once, after the runtime files load and before any option is checked.
+def init_mission(
+    directory: Path,
+    *,
+    runtime_dir: Path,
+    mission_id: str,
+    goal: TextSource,
+    mode: str,
+    roster: Sequence[str] | None = None,
+    constraints: Sequence[str] | None = (),
+    done_criteria: Sequence[str] | None = (),
+    max_iterations: int = 2,
+    research_rounds: int = DEFAULT_RESEARCH_ROUNDS,
+    hitl_after_verdict: bool = False,
+    search_limit: int = DEFAULT_SEARCH_LIMIT,
+    draft_words: int = DRAFT_WORDS,
+) -> dict:
+    records_schema, event_schema, roles = load_runtime_files(runtime_dir)
+    errors = []
+    goal = goal() if callable(goal) else goal
+    if not goal.strip():
+        errors.append("the goal must not be empty")
+    if draft_words <= 0:
+        errors.append("--draft-words must be > 0")
+    if max_iterations < 0:
+        errors.append("--max-iterations must be >= 0")
+    if search_limit < 0:
+        errors.append("--search-limit must be >= 0")
+    if research_rounds < 1:
+        errors.append("--research-rounds must be >= 1")
+    roster = list(roster) if roster else list(DEFAULT_ROSTERS[mode])
+    bad = [r for r in roster if r not in SATELLITES]
+    if bad:
+        errors.append(f"roster has non-canonical ids: {bad}")
+    if len(set(roster)) != len(roster):
+        errors.append("roster has duplicate ids")
+    if "punk-01-shaka" not in roster:
+        errors.append("roster must include punk-01-shaka (only Shaka issues verdicts)")
+    if (directory / RECORDS_FILE).exists():
+        errors.append(f"a mission already exists in {directory}")
+    if errors:
+        raise EngineError(errors)
+
+    ts = now()
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "mission": {
+            "id": mission_id,
+            "goal": goal,
+            "mode": mode,
+            "roster": roster,
+            "constraints": list(constraints or []),
+            "max_iterations": max_iterations,
+            "research_rounds": research_rounds,
+            "created_at": ts,
+        },
+        "state": {"phase": "DEFINED", "iteration": 0, "research_round": 0, "status": "active", "updated_at": ts},
+        "records": [],
+    }
+    engine = {
+        "$comment": "Flavor-only settings, not part of the core specification.",
+        "hitl_after_verdict": bool(hitl_after_verdict),
+        "search_limit": search_limit,
+        "draft_words": draft_words,
+    }
+    m = Mission(directory, doc, [], engine, roles)
+    m.ts = ts
+    m.add_event("mission_started", "stella", {"mode": mode, "roster": roster})
+    constraints = "\n".join(f"- {c}" for c in doc["mission"]["constraints"]) or "None."
+    criteria = "\n".join(f"- {c}" for c in (done_criteria or [])) or "None."
+    m.add_record(
+        "stella",
+        "goal",
+        f"## Outcome\n{goal}\n\n## Constraints\n{constraints}\n\n## Done-criteria\n{criteria}",
+        [],
+        {},
+    )
+    m.go(m.next_linear("DEFINED"))
+    commit(m, records_schema, event_schema, {directory / ENGINE_FILE: dump_json(engine)})
+    return {
+        "ok": True,
+        "mission_id": mission_id,
+        "mission_dir": str(directory),
+        "next": m.next_info(with_context=True),
+    }
