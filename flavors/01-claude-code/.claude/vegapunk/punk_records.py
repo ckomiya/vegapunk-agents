@@ -102,6 +102,7 @@ from punk_core.actions import (
     _write_stella_record,
     record_note,
     record_flag,
+    abort_mission,
 )
 
 
@@ -376,17 +377,10 @@ def cmd_decide(args) -> dict:
 
 
 def cmd_abort(args) -> dict:
-    m, records_schema, event_schema = load_mission(resolve_dir(args))
-    if m.doc["state"]["status"] != "active":
-        raise EngineError(f"mission is already {m.doc['state']['status']}")
-    reason = read_reason(args)
-    if args.reason_file is not None and not reason.strip():
-        raise EngineError("abort requires a non-empty --reason-file")
-    if m.pending_pause():
-        m.add_event("hitl_resolved", "stella", {"decision": "aborted"})
-    m.terminate("ABORTED", "mission_aborted", reason)
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info()}
+    reason = args.reason if args.reason_file is None else lambda: read_reason(args)
+    return abort_mission(
+        resolve_dir(args), runtime_dir=HERE, reason=reason, reject_blank=args.reason_file is not None
+    )
 
 
 def cmd_fail(args) -> dict:

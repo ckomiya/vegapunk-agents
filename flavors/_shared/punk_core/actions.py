@@ -41,6 +41,20 @@ def fail_mission(directory: Path, *, runtime_dir: Path, reason: str) -> dict:
     return {"ok": True, "next": m.next_info()}
 
 
+def abort_mission(directory: Path, *, runtime_dir: Path, reason: TextSource, reject_blank: bool = False) -> dict:
+    m, records_schema, event_schema = load_mission(directory, runtime_dir)
+    if m.doc["state"]["status"] != "active":
+        raise EngineError(f"mission is already {m.doc['state']['status']}")
+    reason = reason() if callable(reason) else reason
+    if reject_blank and not reason.strip():
+        raise EngineError("abort requires a non-empty --reason-file")
+    if m.pending_pause():
+        m.add_event("hitl_resolved", "stella", {"decision": "aborted"})
+    m.terminate("ABORTED", "mission_aborted", reason)
+    commit(m, records_schema, event_schema)
+    return {"ok": True, "next": m.next_info()}
+
+
 def _write_stella_record(
     directory: Path, *, runtime_dir: Path, rtype: str, text: TextSource, refs: Sequence[str] | None
 ) -> dict:

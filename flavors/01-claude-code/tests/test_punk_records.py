@@ -972,6 +972,80 @@ class ActionsApiTests(Base):
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(self.doc()["records"][-1]["content"], "From the callable.")
 
+    def test_direct_abort_equals_the_cli(self):
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        path = Path(self._tmp.name) / "reason.txt"
+        path.write_bytes(b"From the file.\n")
+        cases = (
+            ("text", ("--reason", "Stop."), {"reason": "Stop."}),
+            ("empty text", ("--reason", ""), {"reason": "", "reject_blank": False}),
+            ("blank text", ("--reason", "   "), {"reason": "   "}),
+            ("file", ("--reason-file", str(path)),
+             {"reason": lambda: "From the file.", "reject_blank": True}),
+        )
+        for pause in (False, True):
+            self.dir = mission = Path(self._tmp.name) / f"pause-{pause}"
+            self.init("light", *(("--hitl-after-verdict",) if pause else ()))
+            if pause:
+                self.append(draft("punk-03-edison", "proposal"))
+                self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+            for name, args, kwargs in cases:
+                with self.subTest(name, pause=pause):
+                    self.dir = mission
+                    self.assert_same_effect(
+                        ("abort", *args),
+                        lambda folder: punk_actions.abort_mission(folder, **kwargs, **where))
+                    for side in ("cli", "api"):
+                        shutil.rmtree(Path(self._tmp.name) / f"abort-{side}")
+
+    def test_direct_abort_rejects_a_blank_reason_like_the_cli(self):
+        self.init("light")
+        path = Path(self._tmp.name) / "blank.txt"
+        path.write_bytes(b" \n")
+        code, out = self.run_cli("abort", "--reason-file", str(path))
+        self.assertEqual(code, 1, out)
+        before = self.snapshot()
+        for reason in (" ", lambda: " "):
+            with self.subTest(callable=callable(reason)):
+                with self.assertRaises(punk_actions.EngineError) as caught:
+                    punk_actions.abort_mission(self.dir, reason=reason, reject_blank=True,
+                                               runtime_dir=VEGAPUNK_DIR)
+                self.assertEqual(caught.exception.errors, out["errors"])
+                self.assertEqual(self.snapshot(), before)
+
+    def test_an_abort_reason_callable_runs_only_on_an_active_mission(self):
+        calls = []
+
+        def source():
+            calls.append(None)
+            return "From the callable."
+
+        def forbidden():
+            calls.append(None)
+            raise AssertionError("the reason must not be read")
+
+        root = Path(self._tmp.name)
+        self.dir = terminated = root / "terminated"
+        self.init("light")
+        self.run_cli("abort", "--reason", "x")
+        for case, folder, message in (("no mission", root / "nowhere", "cannot load mission from "),
+                                      ("terminated", terminated, "mission is already aborted")):
+            with self.subTest(case):
+                with self.assertRaises(punk_actions.EngineError) as caught:
+                    punk_actions.abort_mission(folder, reason=forbidden, reject_blank=True,
+                                               runtime_dir=VEGAPUNK_DIR)
+                self.assertTrue(caught.exception.errors[0].startswith(message), caught.exception.errors)
+                self.assertEqual(calls, [])
+        for reject_blank in (False, True):
+            with self.subTest("active", reject_blank=reject_blank):
+                self.dir = root / f"active-{reject_blank}"
+                self.init("light")
+                calls.clear()
+                punk_actions.abort_mission(self.dir, reason=source, reject_blank=reject_blank,
+                                           runtime_dir=VEGAPUNK_DIR)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(self.events()[-1]["payload"], {"reason": "From the callable."})
+
 
 class ContextFileTests(Base):
     def contexts(self):
