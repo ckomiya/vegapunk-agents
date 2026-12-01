@@ -89,3 +89,57 @@ def record_note(
 
 def record_flag(directory: Path, *, runtime_dir: Path, text: TextSource, refs: Sequence[str]) -> dict:
     return _write_stella_record(directory, runtime_dir=runtime_dir, rtype="flag", text=text, refs=refs)
+
+
+def decide(
+    directory: Path, *, runtime_dir: Path, decision: str, note: TextSource | None = None,
+    reason: TextSource | None = None, reason_from_file: bool = False,
+) -> dict:
+    m, records_schema, event_schema = load_mission(directory, runtime_dir)
+    status = m.doc["state"]["status"]
+    if status != "active":
+        raise EngineError(f"mission is already {status}")
+    pause = m.pending_pause()
+    if not pause or pause["kind"] == "approval":
+        raise EngineError("decide is only valid while a refusal or ops_not_ready pause is pending")
+    kind = pause["kind"]
+    if (kind, decision) in (("refusal", "close"), ("ops_not_ready", "reactivate")):
+        raise EngineError(
+            f"{decision} is not valid at this pause (kind: {kind}); "
+            f"valid: {', '.join(m.pause_decisions(kind))}"
+        )
+    if decision != "reactivate" and note is not None:
+        raise EngineError("--note and --note-file are only valid with --decision reactivate")
+    for option, value in (
+        ("--reason", None if reason_from_file else reason),
+        ("--reason-file", reason if reason_from_file else None),
+    ):
+        if decision != "incomplete" and value is not None:
+            raise EngineError(f"{option} is only valid with --decision incomplete")
+
+    if decision == "reactivate":
+        satellite = m.actor_for(m.phase)
+        if m.reactivation_used():
+            raise EngineError(
+                f"{satellite} was already reactivated in this entry into {m.phase}; "
+                "only incomplete or abort are valid"
+            )
+        note = note() if callable(note) else note
+        if note is None or not note.strip():
+            raise EngineError("reactivate requires a non-empty note (--note or --note-file)")
+        m.add_event("hitl_resolved", "stella", {"decision": "reactivate"})
+        m.add_record("stella", "note", note, [pause["record_id"]], {})
+        m.add_event("satellite_activated", satellite, {"phase": m.phase})
+    elif decision == "close":
+        m.add_event("hitl_resolved", "stella", {"decision": "close"})
+        m.go("COMPLETED")
+    else:
+        reason = reason() if callable(reason) else reason
+        if reason is None or not reason.strip():
+            option = "--reason" if not reason_from_file else "--reason-file"
+            raise EngineError(f"incomplete requires a non-empty {option}")
+        m.add_event("hitl_resolved", "stella", {"decision": "incomplete"})
+        m.terminate("INCOMPLETE", "mission_incomplete", reason)
+
+    commit(m, records_schema, event_schema)
+    return {"ok": True, "next": m.next_info(with_context=True)}

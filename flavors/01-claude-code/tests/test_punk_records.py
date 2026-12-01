@@ -3952,5 +3952,140 @@ class DecideTests(OpsBase):
                 self.assertEqual(set(self.snapshot()) - set(files), new_files)
 
 
+class DecideApiTests(OpsBase):
+    """punk_core.actions.decide called directly, without argparse, does what the CLI does."""
+
+    prepare = DecideTests.prepare
+    text_file = DecideTests.text_file
+    two_copies = ActionsApiTests.two_copies
+    comparable_files = ActionsApiTests.comparable_files
+    comparable_response = ActionsApiTests.comparable_response
+    assert_same_effect = ActionsApiTests.assert_same_effect
+
+    def call(self, folder, **kwargs):
+        return punk_actions.decide(folder, runtime_dir=VEGAPUNK_DIR, **kwargs)
+
+    def test_direct_decide_equals_the_cli(self):
+        note = self.text_file(b"From the file.\n", "note.txt")
+        reason = self.text_file(b"From the file.\n", "reason.txt")
+        by_text = {
+            "reactivate": (("--note", "Go on."), {"note": "Go on."}),
+            "incomplete": (("--reason", "Enough."), {"reason": "Enough."}),
+            "close": ((), {}),
+        }
+        by_file = {
+            "reactivate": (("--note-file", note), {"note": lambda: "From the file."}),
+            "incomplete": (("--reason-file", reason), {"reason": lambda: "From the file.", "reason_from_file": True}),
+        }
+        valid = (("refusal pause", "reactivate"), ("refusal pause", "incomplete"),
+                 ("reactivation used", "incomplete"), ("ops_not_ready pause", "incomplete"),
+                 ("ops_not_ready pause", "close"))
+        for number, (state, decision) in enumerate(valid):
+            self.prepare(state, f"valid-{number}")
+            mission = self.dir
+            for options in (by_text, by_file):
+                if decision not in options:
+                    continue
+                args, kwargs = options[decision]
+                with self.subTest(state, decision=decision, args=args):
+                    self.dir = mission
+                    self.assert_same_effect(("decide", "--decision", decision, *args),
+                                            lambda folder: self.call(folder, decision=decision, **kwargs))
+                    for side in ("cli", "api"):
+                        shutil.rmtree(Path(self._tmp.name) / f"decide-{side}")
+
+    def test_direct_decide_rejects_like_the_cli(self):
+        blank = self.text_file(b" \n", "blank.txt")
+        reason_file = {"reason": "r", "reason_from_file": True}
+        common = ((("--note", "n"), {"note": "n"}), (("--reason", "r"), {"reason": "r"}),
+                  (("--reason-file", blank), reason_file), ((), {}))
+
+        def rejected(decision, args, kwargs):
+            before = self.snapshot() if self.dir.exists() else None
+            code, out = self.run_cli("decide", "--decision", decision, *args)
+            self.assertEqual(code, 1, out)
+            with self.assertRaises(punk_actions.EngineError) as caught:
+                self.call(self.dir, decision=decision, **kwargs)
+            self.assertEqual(caught.exception.errors, out["errors"])
+            self.assertEqual(self.snapshot() if self.dir.exists() else None, before)
+
+        for state in ("no mission", "completed", "aborted", "active", "approval pause"):
+            self.prepare(state)
+            for decision in DecideTests.DECISIONS:
+                for args, kwargs in common:
+                    with self.subTest(state, decision=decision, args=args):
+                        rejected(decision, args, kwargs)
+        blank_note = (("--note", " "), {"note": " "})
+        blank_note_file = (("--note-file", blank), {"note": lambda: " "})
+        blank_reason = (("--reason", " "), {"reason": " "})
+        blank_reason_file = (("--reason-file", blank), {"reason": lambda: " ", "reason_from_file": True})
+        nothing, note, reason = ((), {}), common[0], common[1]
+        forbidden_file = (("--reason-file", blank), reason_file)
+        for state, decision, cases in (
+            ("refusal pause", "reactivate", (nothing, blank_note, blank_note_file, reason, forbidden_file)),
+            ("refusal pause", "incomplete", (nothing, blank_reason, blank_reason_file, note)),
+            ("refusal pause", "close", (nothing, note, reason)),
+            ("reactivation used", "reactivate", (nothing, note, reason)),
+            ("reactivation used", "close", (nothing,)),
+            ("ops_not_ready pause", "reactivate", (nothing, note, reason)),
+            ("ops_not_ready pause", "incomplete", (nothing, blank_reason, blank_reason_file, note)),
+            ("ops_not_ready pause", "close", (note, reason, forbidden_file)),
+        ):
+            self.prepare(state, f"{state}-{decision}")
+            for args, kwargs in cases:
+                with self.subTest(state, decision=decision, args=args):
+                    rejected(decision, args, kwargs)
+
+    def test_a_decide_callable_runs_only_when_its_decision_can_use_it(self):
+        calls = []
+
+        def forbidden():
+            calls.append("forbidden")
+            raise AssertionError("the file must not be read")
+
+        both = {"note": forbidden, "reason": forbidden, "reason_from_file": True}
+        note_only, reason_only = {"note": forbidden}, {"reason": forbidden, "reason_from_file": True}
+        every = [(d, kwargs) for d in DecideTests.DECISIONS for kwargs in (note_only, reason_only, both)]
+        cases = {
+            "no mission": every,
+            "completed": every,
+            "aborted": every,
+            "active": every,
+            "approval pause": every,
+            "refusal pause": [("close", note_only), ("close", reason_only), ("reactivate", reason_only),
+                              ("reactivate", both), ("incomplete", note_only), ("incomplete", both)],
+            "reactivation used": [("reactivate", note_only), ("reactivate", both), ("close", both),
+                                  ("incomplete", both)],
+            "ops_not_ready pause": [("reactivate", note_only), ("reactivate", both), ("incomplete", both),
+                                    ("close", note_only), ("close", reason_only)],
+        }
+        for state, rejected in cases.items():
+            self.prepare(state)
+            for decision, kwargs in rejected:
+                with self.subTest(state, decision=decision, given=sorted(kwargs)):
+                    with self.assertRaises(punk_actions.EngineError):
+                        self.call(self.dir, decision=decision, **kwargs)
+                    self.assertEqual(calls, [])
+        self.assertFalse((Path(self._tmp.name) / "no mission").exists())
+
+        def source():
+            calls.append("read")
+            return "From the callable."
+
+        for number, (state, decision, kwargs) in enumerate((
+            ("refusal pause", "reactivate", {"note": source}),
+            ("refusal pause", "incomplete", {"reason": source, "reason_from_file": True}),
+            ("ops_not_ready pause", "incomplete", {"reason": source}),
+        )):
+            with self.subTest(state, decision=decision):
+                self.prepare(state, f"read-{number}")
+                calls.clear()
+                self.call(self.dir, decision=decision, **kwargs)
+                self.assertEqual(calls, ["read"])
+                stored = (self.doc()["records"][-1]["content"] if decision == "reactivate"
+                          else self.events()[-1]["payload"]["reason"])
+                self.assertEqual(stored, "From the callable.")
+
+
 if __name__ == "__main__":
     unittest.main()

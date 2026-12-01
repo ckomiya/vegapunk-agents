@@ -103,6 +103,7 @@ from punk_core.actions import (
     record_note,
     record_flag,
     abort_mission,
+    decide,
 )
 
 
@@ -329,51 +330,12 @@ def cmd_approve(args) -> dict:
 
 
 def cmd_decide(args) -> dict:
-    m, records_schema, event_schema = load_mission(resolve_dir(args))
-    status = m.doc["state"]["status"]
-    if status != "active":
-        raise EngineError(f"mission is already {status}")
-    pause = m.pending_pause()
-    if not pause or pause["kind"] == "approval":
-        raise EngineError("decide is only valid while a refusal or ops_not_ready pause is pending")
-    kind = pause["kind"]
-    if (kind, args.decision) in (("refusal", "close"), ("ops_not_ready", "reactivate")):
-        raise EngineError(
-            f"{args.decision} is not valid at this pause (kind: {kind}); "
-            f"valid: {', '.join(m.pause_decisions(kind))}"
-        )
-    if args.decision != "reactivate" and (args.note is not None or args.note_file is not None):
-        raise EngineError("--note and --note-file are only valid with --decision reactivate")
-    for option, value in (("--reason", args.reason), ("--reason-file", args.reason_file)):
-        if args.decision != "incomplete" and value is not None:
-            raise EngineError(f"{option} is only valid with --decision incomplete")
-
-    if args.decision == "reactivate":
-        satellite = m.actor_for(m.phase)
-        if m.reactivation_used():
-            raise EngineError(
-                f"{satellite} was already reactivated in this entry into {m.phase}; "
-                "only incomplete or abort are valid"
-            )
-        note = read_note_file(args.note_file) if args.note_file is not None else args.note
-        if note is None or not note.strip():
-            raise EngineError("reactivate requires a non-empty note (--note or --note-file)")
-        m.add_event("hitl_resolved", "stella", {"decision": "reactivate"})
-        m.add_record("stella", "note", note, [pause["record_id"]], {})
-        m.add_event("satellite_activated", satellite, {"phase": m.phase})
-    elif args.decision == "close":
-        m.add_event("hitl_resolved", "stella", {"decision": "close"})
-        m.go("COMPLETED")
-    else:
-        reason = read_reason(args)
-        if reason is None or not reason.strip():
-            option = "--reason" if args.reason_file is None else "--reason-file"
-            raise EngineError(f"incomplete requires a non-empty {option}")
-        m.add_event("hitl_resolved", "stella", {"decision": "incomplete"})
-        m.terminate("INCOMPLETE", "mission_incomplete", reason)
-
-    commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info(with_context=True)}
+    note = args.note if args.note_file is None else lambda: read_note_file(args.note_file)
+    reason = args.reason if args.reason_file is None else lambda: read_reason(args)
+    return decide(
+        resolve_dir(args), runtime_dir=HERE, decision=args.decision, note=note, reason=reason,
+        reason_from_file=args.reason_file is not None,
+    )
 
 
 def cmd_abort(args) -> dict:
