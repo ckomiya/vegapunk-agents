@@ -118,7 +118,7 @@ def _utc_time(stamp: str) -> str:
 
 
 def get_context(
-    directory: Path, *, runtime_dir: Path, full: bool = False, include: Sequence[str] = (), write: bool = False
+    directory: Path, *, runtime_dir: Path, full: bool = False, include: Sequence[str] | None = (), write: bool = False
 ) -> dict:
     m, _, _ = load_mission(directory, runtime_dir)
     if m.doc["state"]["status"] == "active":

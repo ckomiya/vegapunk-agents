@@ -14,15 +14,10 @@ Runtime dependency: jsonschema.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-
-from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
@@ -30,76 +25,39 @@ sys.dont_write_bytecode = True
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from punk_core.protocol import (
-    RECORDS_FILE,
-    EVENTS_FILE,
-    ENGINE_FILE,
-    SCHEMA_VERSION,
-    SATELLITES,
-    DEFAULT_ROSTERS,
-    LINEAR,
-    PHASE_PRODUCES,
-    TERMINAL,
-    TERMINATED_STATUS,
-    TERMINAL_EVENTS,
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_RESEARCH_ROUNDS,
     DRAFT_WORDS,
-    RECORD_EXTRAS,
-    DRAFT_FIELDS,
-    DRAFT_REQUIRED,
-    RUNTIME_FIELDS,
-    TYPE_ONLY_FIELDS,
-    PROVENANCES,
-    SOURCE_ACCESS,
-    FLAG_DECISIONS,
-    REFUSAL_REASONS,
     EngineError,
 )
 from punk_core.storage import (
-    now,
     dump_json,
-    schema_errors,
     atomic_write_all,
-    check_schema_version,
 )
 from punk_core.storage import load_runtime_files as _load_runtime_files
 from punk_core.drafts import (
-    _blank,
-    _object_list_errors,
-    finding_errors,
-    flag_resolvers,
-    flag_resolution_errors,
-    unresolved_flag_errors,
     validate_drafts,
 )
 from punk_core.context import (
-    select_context,
-    CONTEXTS_DIR,
     write_context_file,
     runtime_rules,
     build_context,
 )
 from punk_core.mission import (
     Mission,
-    commit,
 )
 from punk_core.mission import load_mission as _load_mission
 from punk_core.views import (
     mission_status,
     show_records,
-    TIMELINE_SNIPPET,
-    _one_line,
     render_timeline,
     render_sources,
-    _utc_time,
     get_context,
-    DELIVERABLE_FILE,
     write_report,
 )
 from punk_core.actions import (
     approve,
     fail_mission,
-    _write_stella_record,
     record_note,
     record_flag,
     abort_mission,

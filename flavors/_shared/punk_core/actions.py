@@ -24,7 +24,12 @@ from punk_core.storage import now, dump_json, load_runtime_files
 from punk_core.drafts import validate_drafts
 from punk_core.mission import Mission, load_mission, commit
 
-# A text, or a callable returning it. A callable runs only once the mission can take the record.
+# A text, or a callable returning it: reading is lazy, so the error precedence is kept.
+# - abort, note, flag, decide: a callable runs only once the mission can take the record.
+# - append_drafts reads the drafts right after loading the mission, BEFORE checking status, pause and
+#   actor: an unreadable file beats "mission finished" and "pause".
+# - init_mission: a broken runtime beats an unreadable goal, and an unreadable goal beats option errors.
+# - decide never reads two files in one call.
 TextSource = str | Callable[[], str]
 
 
