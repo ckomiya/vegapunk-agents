@@ -3430,5 +3430,153 @@ class CliAdapterTests(Base):
         self.assertTrue(proc.stdout.startswith("usage:"), proc.stdout)
 
 
+class AbortTests(OpsBase):
+    """abort: which error wins, how the reason is taken, and what it answers and writes."""
+
+    def prepare(self, case, name=None):
+        """Put self.dir on a new folder holding a mission in the given state ("no mission": nothing)."""
+        self.dir = Path(self._tmp.name) / (name or case)
+        if case == "no mission":
+            return
+        if case == "ops_not_ready pause":
+            self.to_operations()
+            self.not_ready()
+            return
+        self.init("light", *(("--hitl-after-verdict",) if case == "approval pause" else ()))
+        if case in ("approval pause", "completed"):
+            self.append(draft("punk-03-edison", "proposal"))
+            self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+        elif case == "refusal pause":
+            self.refuse()
+        elif case == "aborted":
+            self.run_cli("abort", "--reason", "x")
+
+    def reason_file(self, data):
+        path = Path(self._tmp.name) / "reason.txt"
+        path.write_bytes(data)
+        return str(path)
+
+    def load_error(self):
+        """The exact message for a folder without a mission; the end of it comes from the operating system."""
+        try:
+            (self.dir / "punk-records.json").read_bytes()
+        except OSError as exc:
+            return f"cannot load mission from {self.dir}: {exc}"
+        raise AssertionError(f"{self.dir} holds a mission")
+
+    def assert_abort_writes(self, args, reason):
+        """A successful abort of an active mission without a pause: response and exactly what is written."""
+        doc, events = self.doc(), self.events()
+        code, out = self.run_cli("abort", *args)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, {"ok": True, "next": {"phase": "ABORTED", "actor": None, "action": "aborted"}})
+        after, appended = self.assert_valid()
+        state = {**doc["state"], "phase": "ABORTED", "status": "aborted",
+                 "updated_at": after["state"]["updated_at"]}
+        self.assertEqual(after, {**doc, "state": state})
+        self.assertEqual(appended[:len(events)], events)
+        self.assertEqual([(e["type"], e["actor"], e["payload"]) for e in appended[len(events):]], [
+            ("phase_changed", "system", {"from": doc["state"]["phase"], "to": "ABORTED"}),
+            ("mission_aborted", "system", {"reason": reason}),
+        ])
+
+    def test_the_mission_is_checked_before_the_reason_file_is_read(self):
+        paths = unreadable_paths(self._tmp.name)
+        paths["blank"] = self.reason_file(b" \n")
+        cases = (
+            ("no mission", None),
+            ("completed", "mission is already completed"),
+            ("aborted", "mission is already aborted"),
+        )
+        for case, message in cases:
+            self.prepare(case)
+            for name, path in paths.items():
+                with self.subTest(case, path=name):
+                    self.assert_cli_rejects(("abort", "--reason-file", path), message or self.load_error())
+        self.assertFalse((Path(self._tmp.name) / "no mission").exists())
+
+    def test_a_pause_does_not_hide_an_unreadable_reason_file(self):
+        paths = unreadable_paths(self._tmp.name)
+        for case in ("active", "approval pause", "refusal pause", "ops_not_ready pause"):
+            self.prepare(case)
+            for name, path in paths.items():
+                with self.subTest(case, path=name):
+                    self.assert_cli_rejects(("abort", "--reason-file", path), unreadable_error("reason", path))
+            with self.subTest(case, path="empty value"):
+                self.assert_cli_rejects(("abort", "--reason-file", ""), unreadable_error("reason", ""))
+
+    def test_a_finished_mission_gives_its_status(self):
+        for status in ("completed", "aborted"):
+            with self.subTest(status):
+                self.prepare(status)
+                self.assert_cli_rejects(("abort", "--reason", "Late."), f"mission is already {status}")
+
+    def test_a_mission_folder_must_be_named(self):
+        code, out = self.run_cli("abort", "--reason-file", str(Path(self._tmp.name) / "absent.txt"),
+                                 mission=False)
+        self.assertEqual((code, out), (1, {"ok": False, "errors": ["pass --mission-dir or --mission-id"]}))
+
+    def test_reason_is_taken_as_given_even_if_blank(self):
+        for number, reason in enumerate(("", "   ", "Same words.\n")):
+            with self.subTest(reason=reason):
+                self.prepare("active", f"given-{number}")
+                self.assert_abort_writes(("--reason", reason), reason)
+
+    def test_blank_reason_file_is_rejected(self):
+        self.prepare("active")
+        for data in (b"", b"\n", b"\r\n", b"   ", b" \n\t \n"):
+            with self.subTest(data=data):
+                self.assert_cli_rejects(("abort", "--reason-file", self.reason_file(data)),
+                                        "abort requires a non-empty --reason-file")
+
+    def test_reason_file_content(self):
+        accented = "Cancelación: señal débil.\nSegundo párrafo — fin."
+        cases = (
+            (b"Why.", "Why."),
+            (b"Why.\n", "Why."),
+            (b"Why.\r\n", "Why."),
+            (b"Why.\n\n", "Why.\n"),
+            (accented.encode("utf-8") + b"\n", accented),
+            (b"\xef\xbb\xbfWhy.\n", "\ufeffWhy."),  # a byte order mark is kept
+        )
+        for number, (data, reason) in enumerate(cases):
+            with self.subTest(data=data):
+                self.prepare("active", f"file-{number}")
+                self.assert_abort_writes(("--reason-file", self.reason_file(data)), reason)
+                written = (self.dir / "events.jsonl").read_bytes()
+                self.assertIn(json.dumps(reason, ensure_ascii=False).encode("utf-8"), written)
+
+    def test_both_reason_options_or_neither(self):
+        usage = "invalid arguments (see --help)"
+        self.prepare("active")
+        for path in (self.reason_file(b"From the file."), str(Path(self._tmp.name) / "absent.txt")):
+            for reason in ("From the command line.", ""):
+                with self.subTest(reason=reason, path=path):
+                    self.assert_cli_rejects(("abort", "--reason", reason, "--reason-file", path), usage)
+        self.assert_cli_rejects(("abort",), usage)
+
+    def test_a_mission_that_fails_validation_is_not_written(self):
+        self.prepare("active")
+        doc = self.doc()
+        doc["extra"] = 1
+        (self.dir / "punk-records.json").write_text(json.dumps(doc), encoding="utf-8")
+        self.assert_cli_rejects(
+            ("abort", "--reason", "x"),
+            "punk-records schema violation at <root>: "
+            "Additional properties are not allowed ('extra' was unexpected)",
+        )
+
+    def test_response_keys_and_their_order(self):
+        path = self.reason_file(b"Why.")
+        for case in ("active", "approval pause", "refusal pause", "ops_not_ready pause"):
+            for option, value in (("--reason", "Why."), ("--reason-file", path)):
+                with self.subTest(case, option=option):
+                    self.prepare(case, f"{case}{option}")
+                    code, out = self.run_cli("abort", option, value)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(list(out), ["ok", "next"])
+                    self.assertEqual(list(out["next"]), ["phase", "actor", "action"])
+
+
 if __name__ == "__main__":
     unittest.main()
