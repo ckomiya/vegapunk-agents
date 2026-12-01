@@ -3652,5 +3652,305 @@ class AbortTests(OpsBase):
                     self.assertEqual(list(out["next"]), ["phase", "actor", "action"])
 
 
+class DecideTests(OpsBase):
+    """decide: which error wins, how note and reason are taken, and what each decision answers and writes."""
+
+    NOT_PAUSED = "decide is only valid while a refusal or ops_not_ready pause is pending"
+    NOTE_ONLY = "--note and --note-file are only valid with --decision reactivate"
+    REASON_ONLY = "--reason is only valid with --decision incomplete"
+    REASON_FILE_ONLY = "--reason-file is only valid with --decision incomplete"
+    EMPTY_NOTE = "reactivate requires a non-empty note (--note or --note-file)"
+    USED = ("punk-03-edison was already reactivated in this entry into IDEATION; "
+            "only incomplete or abort are valid")
+    CLOSE_AT_REFUSAL = "close is not valid at this pause (kind: refusal); valid: reactivate, incomplete, abort"
+    CLOSE_AT_USED = "close is not valid at this pause (kind: refusal); valid: incomplete, abort"
+    REACTIVATE_AT_OPS = ("reactivate is not valid at this pause (kind: ops_not_ready); "
+                         "valid: close, incomplete, abort")
+    DECISIONS = ("reactivate", "incomplete", "close")
+
+    load_error = AbortTests.load_error
+
+    def prepare(self, case, name=None):
+        """Put self.dir on a new folder holding a mission in the given state ("no mission": nothing)."""
+        self.dir = Path(self._tmp.name) / (name or case)
+        if case == "no mission":
+            return
+        if case == "ops_not_ready pause":
+            self.to_operations()
+            self.not_ready()
+            return
+        self.init("light", *(("--hitl-after-verdict",) if case == "approval pause" else ()))
+        if case in ("approval pause", "completed"):
+            self.append(draft("punk-03-edison", "proposal"))
+            self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
+        elif case in ("refusal pause", "reactivation used"):
+            self.refuse()
+            if case == "reactivation used":
+                self.reactivate()
+                self.refuse()
+        elif case == "incomplete":
+            self.refuse()
+            self.incomplete()
+        elif case in ("aborted", "failed"):
+            self.run_cli("abort" if case == "aborted" else "fail", "--reason", "x")
+
+    def text_file(self, data, name="text.txt"):
+        path = Path(self._tmp.name) / name
+        path.write_bytes(data)
+        return str(path)
+
+    def assert_decide_rejects(self, decision, extra, message):
+        self.assert_cli_rejects(("decide", "--decision", decision, *extra), message)
+
+    # -- precedence ------------------------------------------------------
+    def test_unreadable_files_against_every_state_and_decision(self):
+        paths = unreadable_paths(self._tmp.name)
+        missing, folder = paths["missing"], paths["folder"]
+        options = {  # name: (which files are given, the arguments)
+            "note missing": ("note", ("--note-file", missing)),
+            "note folder": ("note", ("--note-file", folder)),
+            "reason missing": ("reason", ("--reason-file", missing)),
+            "reason folder": ("reason", ("--reason-file", folder)),
+            "note missing, reason folder": ("both", ("--note-file", missing, "--reason-file", folder)),
+            "reason missing, note folder": ("both", ("--reason-file", missing, "--note-file", folder)),
+        }
+        read_note, read_reason = object(), object()  # "the file is read": the error names it
+
+        def every(message):
+            return {"note": message, "reason": message, "both": message}
+
+        def expected_for(state):
+            """{decision: {files given: message}} for a mission in that state."""
+            if state == "no mission":
+                return {d: every(self.load_error()) for d in self.DECISIONS}
+            if state in ("completed", "aborted", "incomplete", "failed"):
+                return {d: every(f"mission is already {state}") for d in self.DECISIONS}
+            if state in ("active", "approval pause"):
+                return {d: every(self.NOT_PAUSED) for d in self.DECISIONS}
+            incomplete = {"note": self.NOTE_ONLY, "reason": read_reason, "both": self.NOTE_ONLY}
+            if state == "ops_not_ready pause":
+                return {
+                    "reactivate": every(self.REACTIVATE_AT_OPS),
+                    "incomplete": incomplete,
+                    "close": {"note": self.NOTE_ONLY, "reason": self.REASON_FILE_ONLY, "both": self.NOTE_ONLY},
+                }
+            used = state == "reactivation used"
+            return {
+                "reactivate": {"note": self.USED if used else read_note, "reason": self.REASON_FILE_ONLY,
+                               "both": self.REASON_FILE_ONLY},
+                "incomplete": incomplete,
+                "close": every(self.CLOSE_AT_USED if used else self.CLOSE_AT_REFUSAL),
+            }
+
+        for state in ("no mission", "completed", "aborted", "incomplete", "failed", "active", "approval pause",
+                      "refusal pause", "reactivation used", "ops_not_ready pause"):
+            self.prepare(state)
+            expected = expected_for(state)
+            for decision in self.DECISIONS:
+                for name, (given, extra) in options.items():
+                    with self.subTest(state, decision=decision, files=name):
+                        message = expected[decision][given]
+                        if message is read_note:
+                            message = unreadable_error("note", extra[1])
+                        elif message is read_reason:
+                            message = unreadable_error("reason", extra[1])
+                        self.assert_decide_rejects(decision, extra, message)
+        self.assertFalse((Path(self._tmp.name) / "no mission").exists())
+
+    def test_which_check_wins_with_text_options(self):
+        both = ("--note", "n", "--reason", "r")
+        cases = (
+            ("completed", "close", both, "mission is already completed"),
+            ("active", "close", both, self.NOT_PAUSED),
+            ("approval pause", "reactivate", both, self.NOT_PAUSED),
+            ("refusal pause", "close", both, self.CLOSE_AT_REFUSAL),
+            ("ops_not_ready pause", "reactivate", both, self.REACTIVATE_AT_OPS),
+            ("refusal pause", "incomplete", ("--note", "n"), self.NOTE_ONLY),  # before the missing reason
+            ("ops_not_ready pause", "close", both, self.NOTE_ONLY),  # the note before the reason
+            ("reactivation used", "reactivate", both, self.REASON_ONLY),  # before the used reactivation
+            ("reactivation used", "reactivate", (), self.USED),  # before the missing note
+            ("reactivation used", "reactivate", ("--note", " "), self.USED),
+        )
+        for number, (state, decision, extra, message) in enumerate(cases):
+            with self.subTest(state, decision=decision, extra=extra):
+                self.prepare(state, f"order-{number}")
+                self.assert_decide_rejects(decision, extra, message)
+
+    def test_a_mission_folder_must_be_named(self):
+        absent = str(Path(self._tmp.name) / "absent.txt")
+        for decision, option in (("reactivate", "--note-file"), ("incomplete", "--reason-file")):
+            with self.subTest(decision):
+                code, out = self.run_cli("decide", "--decision", decision, option, absent, mission=False)
+                self.assertEqual((code, out), (1, {"ok": False, "errors": ["pass --mission-dir or --mission-id"]}))
+
+    # -- note and reason -------------------------------------------------
+    def test_which_options_each_decision_takes(self):
+        path = self.text_file(b"From the file.\n")
+        note = (("--note", self.NOTE_ONLY), ("--note-file", self.NOTE_ONLY))
+        reason = (("--reason", self.REASON_ONLY), ("--reason-file", self.REASON_FILE_ONLY))
+        for state, decision, forbidden in (
+            ("refusal pause", "reactivate", reason),
+            ("refusal pause", "incomplete", note),
+            ("ops_not_ready pause", "incomplete", note),
+            ("ops_not_ready pause", "close", note + reason),
+        ):
+            self.prepare(state, f"{state}-{decision}")
+            for option, message in forbidden:
+                for value in ((path if option.endswith("-file") else "x"), ""):  # empty is still given
+                    with self.subTest(state, decision=decision, option=option, value=value):
+                        self.assert_decide_rejects(decision, (option, value), message)
+
+    def test_blank_note_or_reason_is_rejected(self):
+        self.prepare("refusal pause")
+        for decision, option, message, file_message in (
+            ("reactivate", "--note", self.EMPTY_NOTE, self.EMPTY_NOTE),
+            ("incomplete", "--reason", "incomplete requires a non-empty --reason",
+             "incomplete requires a non-empty --reason-file"),
+        ):
+            with self.subTest(decision, given="neither option"):
+                self.assert_decide_rejects(decision, (), message)
+            for value in ("", "   ", "\n", " \n\t "):
+                with self.subTest(decision, text=value):
+                    self.assert_decide_rejects(decision, (option, value), message)
+            for data in (b"", b"\n", b"\r\n", b"   ", b" \n\t \n"):
+                with self.subTest(decision, data=data):
+                    self.assert_decide_rejects(decision, (f"{option}-file", self.text_file(data)), file_message)
+
+    def test_a_taken_file_that_is_not_utf8_or_has_an_empty_name(self):
+        self.prepare("refusal pause")
+        bad = self.text_file(b"\xff\xfe\xff", "bad.txt")
+        with self.assertRaises(UnicodeDecodeError) as caught:
+            Path(bad).read_bytes().decode("utf-8")
+        for decision, kind in (("reactivate", "note"), ("incomplete", "reason")):
+            with self.subTest(decision, value="not UTF-8"):
+                self.assert_decide_rejects(decision, (f"--{kind}-file", bad),
+                                           f"cannot read {kind} from {bad}: {caught.exception}")
+            with self.subTest(decision, value="empty name"):
+                self.assert_decide_rejects(decision, (f"--{kind}-file", ""), unreadable_error(kind, ""))
+
+    def recorded_text(self, decision):
+        """What a successful reactivate or incomplete stored as the note or the reason."""
+        if decision == "reactivate":
+            return self.doc()["records"][-1]["content"]
+        return self.events()[-1]["payload"]["reason"]
+
+    def test_how_note_and_reason_are_taken(self):
+        accented = "Reactivación: señal débil.\nSegundo párrafo — fin."
+        files = (
+            (b"Why.", "Why."),
+            (b"Why.\n", "Why."),
+            (b"Why.\r\n", "Why."),
+            (b"Why.\n\n", "Why.\n"),
+            (b"  Why.  \n", "  Why.  "),
+            (accented.encode("utf-8"), accented),
+            (accented.encode("utf-8") + b"\n", accented),
+            (b"\xef\xbb\xbfWhy.\n", "﻿Why."),  # a byte order mark is kept
+            (b"\xef\xbb\xbf", "﻿"),  # and on its own it does not count as blank
+        )
+        texts = ("  Why.  ", "Why.\n", accented)  # recorded as given
+        for decision, option in (("reactivate", "--note"), ("incomplete", "--reason")):
+            cases = [(f"{option}-file", data, stored) for data, stored in files]
+            cases += [(option, text, text) for text in texts]
+            for number, (name, value, stored) in enumerate(cases):
+                with self.subTest(decision, option=name, value=value):
+                    self.prepare("refusal pause", f"{decision}-{number}")
+                    given = value if name == option else self.text_file(value)
+                    code, out = self.run_cli("decide", "--decision", decision, name, given)
+                    self.assertEqual(code, 0, out)
+                    self.assert_valid()
+                    self.assertEqual(self.recorded_text(decision), stored)
+
+    def test_combinations_that_argparse_rejects(self):
+        usage = "invalid arguments (see --help)"
+        absent = str(Path(self._tmp.name) / "absent.txt")
+        self.prepare("refusal pause")
+        for args in (
+            ("--decision", "reactivate", "--note", "n", "--note-file", absent),
+            ("--decision", "reactivate", "--note", "", "--note-file", absent),
+            ("--decision", "incomplete", "--reason", "r", "--reason-file", absent),
+            ("--decision", "close", "--note", "n", "--note-file", absent),
+            ("--decision", "abort"),
+            ("--decision", "approved"),
+            ("--note", "n"),
+            ("--decision", "reactivate", "--note"),
+        ):
+            with self.subTest(args=args):
+                self.assert_cli_rejects(("decide", *args), usage)
+
+    # -- response and effects --------------------------------------------
+    def test_response_and_effects_of_every_valid_decision(self):
+        def reactivated(note_id, pause_id):
+            return {
+                "events": [
+                    ("hitl_resolved", "stella", {"decision": "reactivate"}),
+                    ("record_written", "stella", {"record_id": note_id, "record_type": "note"}),
+                    ("satellite_activated", "punk-03-edison", {"phase": "IDEATION"}),
+                ],
+                "records": [{"id": note_id, "author": "stella", "type": "note", "phase": "IDEATION",
+                             "iteration": 0, "content": "Go on.", "refs": [pause_id]}],
+                "state": {},  # a reactivation does not move the mission
+                "next": {"phase": "IDEATION", "actor": "punk-03-edison", "action": "invoke_satellite"},
+            }
+
+        def incomplete(frm):
+            return {
+                "events": [
+                    ("hitl_resolved", "stella", {"decision": "incomplete"}),
+                    ("phase_changed", "system", {"from": frm, "to": "INCOMPLETE"}),
+                    ("mission_incomplete", "system", {"reason": "Enough."}),
+                ],
+                "records": [],
+                "state": {"phase": "INCOMPLETE", "status": "incomplete"},
+                "next": {"phase": "INCOMPLETE", "actor": None, "action": "incomplete"},
+            }
+
+        close = {
+            "events": [
+                ("hitl_resolved", "stella", {"decision": "close"}),
+                ("phase_changed", "system", {"from": "OPERATIONS", "to": "COMPLETED"}),
+                ("mission_completed", "system", {}),
+            ],
+            "records": [],
+            "state": {"phase": "COMPLETED", "status": "completed"},
+            "next": {"phase": "COMPLETED", "actor": None, "action": "completed"},
+        }
+        cases = (
+            ("refusal pause", "reactivate", ("--note", "Go on."), reactivated("r-003", "r-002")),
+            ("refusal pause", "incomplete", ("--reason", "Enough."), incomplete("IDEATION")),
+            ("reactivation used", "incomplete", ("--reason", "Enough."), incomplete("IDEATION")),
+            ("ops_not_ready pause", "incomplete", ("--reason", "Enough."), incomplete("OPERATIONS")),
+            ("ops_not_ready pause", "close", (), close),
+        )
+        for number, (state, decision, extra, expected) in enumerate(cases):
+            with self.subTest(state, decision=decision):
+                self.prepare(state, f"effects-{number}")
+                doc, seen, files = self.doc(), self.events(), self.snapshot()
+                code, out = self.run_cli("decide", "--decision", decision, *extra)
+                self.assertEqual(code, 0, out)
+                after, appended = self.assert_valid()
+                self.assertEqual(appended[:len(seen)], seen)
+                self.assertEqual([(e["type"], e["actor"], e["payload"]) for e in appended[len(seen):]],
+                                 expected["events"])
+                self.assertEqual(after["records"][:len(doc["records"])], doc["records"])
+                self.assertEqual([{k: v for k, v in r.items() if k != "created_at"}
+                                  for r in after["records"][len(doc["records"]):]], expected["records"])
+                self.assertEqual(after["mission"], doc["mission"])
+                state_after = doc["state"]
+                if expected["state"]:
+                    state_after = {**state_after, **expected["state"], "updated_at": after["state"]["updated_at"]}
+                self.assertEqual(after["state"], state_after)
+
+                self.assertEqual(list(out), ["ok", "next"])
+                self.assertEqual((out["ok"], without_context(out["next"])), (True, expected["next"]))
+                keys, new_files = ["phase", "actor", "action"], set()
+                if decision == "reactivate":
+                    keys += ["context_file", "context_sha256"]
+                    context = Path(out["next"]["context_file"])
+                    self.assertEqual(hashlib.sha256(context.read_bytes()).hexdigest(), out["next"]["context_sha256"])
+                    new_files = {context.relative_to(self.dir).as_posix()}
+                self.assertEqual(list(out["next"]), keys)
+                self.assertEqual(set(self.snapshot()) - set(files), new_files)
+
+
 if __name__ == "__main__":
     unittest.main()
