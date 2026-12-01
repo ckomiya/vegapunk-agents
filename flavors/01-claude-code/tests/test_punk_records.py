@@ -4087,5 +4087,576 @@ class DecideApiTests(OpsBase):
                 self.assertEqual(stored, "From the callable.")
 
 
+class AppendTests(OpsBase):
+    """append: which error wins, how the draft text is taken, and what each delivery answers and writes."""
+
+    EDISON, LILITH, SHAKA = "punk-03-edison", "punk-02-lilith", "punk-01-shaka"
+    PYTHAGORAS, ATLAS, YORK = "punk-04-pythagoras", "punk-05-atlas", "punk-06-york"
+    GOOD = '[{"author": "punk-03-edison", "type": "proposal", "content": "C", "refs": []}]'
+
+    load_error = AbortTests.load_error
+    text_file = DecideTests.text_file
+
+    def prepare(self, case, name=None):
+        if case != "no satellite":
+            return DecideTests.prepare(self, case, name)
+        DecideTests.prepare(self, "active", name or case)
+        doc = self.doc()
+        doc["state"]["phase"] = "DEFINED"  # edited by hand: an active mission never rests here
+        (self.dir / "punk-records.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def raw_append(self, data, source="-"):
+        """append with the drafts as bytes: on stdin ("-") or in a file. Returns (exit code, output)."""
+        if source != "-":
+            source = self.text_file(data, "drafts.json")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--draft-file", source, "--mission-dir", str(self.dir)],
+            input=data if source == "-" else b"", capture_output=True)
+        return proc.returncode, json.loads(proc.stdout)
+
+    # -- precedence ------------------------------------------------------
+    def test_an_unreadable_draft_file_wins_over_every_mission_state(self):
+        paths = unreadable_paths(self._tmp.name)
+        not_utf8 = self.text_file(b"\xff[]", "not-utf8.json")
+        with self.assertRaises(UnicodeDecodeError) as caught:
+            Path(not_utf8).read_text(encoding="utf-8-sig")
+        files = {name: (path, unreadable_error("drafts", path)) for name, path in paths.items()}
+        files["not UTF-8"] = (not_utf8, f"cannot read drafts from {not_utf8}: {caught.exception}")
+        files["empty name"] = ("", unreadable_error("drafts", ""))
+        for state in ("no mission", "completed", "aborted", "incomplete", "failed", "active", "no satellite",
+                      "approval pause", "refusal pause", "reactivation used", "ops_not_ready pause"):
+            self.prepare(state)
+            for name, (path, message) in files.items():
+                with self.subTest(state, file=name):
+                    expected = self.load_error() if state == "no mission" else message
+                    self.assert_cli_rejects(("append", "--draft-file", path), expected)
+        self.assertFalse((Path(self._tmp.name) / "no mission").exists())
+
+    def test_a_mission_folder_must_be_named_before_anything_is_read(self):
+        absent = str(Path(self._tmp.name) / "absent.json")
+        code, out = self.run_cli("append", "--draft-file", absent, mission=False)
+        self.assertEqual((code, out), (1, {"ok": False, "errors": ["pass --mission-dir or --mission-id"]}))
+
+    def test_which_check_wins_once_the_text_is_read(self):
+        texts = {
+            "garbage": "garbage",
+            "empty": "",
+            "empty array": "[]",
+            "wrong author": json.dumps([draft(self.LILITH, "critique", blocking=False)]),
+            "valid": self.GOOD,
+        }
+        for state, message in (
+            ("completed", "mission is completed; nothing can be appended"),
+            ("aborted", "mission is aborted; nothing can be appended"),
+            ("incomplete", "mission is incomplete; nothing can be appended"),
+            ("failed", "mission is failed; nothing can be appended"),
+            ("approval pause", "mission paused: waiting for stella's decision (kind: approval)"),
+            ("refusal pause", PAUSED),
+            ("reactivation used", PAUSED),
+            ("ops_not_ready pause", OPS_PAUSED),
+            ("no satellite", "phase DEFINED takes no satellite drafts"),
+        ):
+            self.prepare(state)
+            for name, text in texts.items():
+                with self.subTest(state, text=name):
+                    self.assert_cli_rejects(("append", "--draft-file", "-"), message, stdin=text)
+
+    def test_the_status_is_checked_before_a_pause(self):
+        self.prepare("refusal pause")
+        doc = self.doc()
+        doc["state"]["status"] = "aborted"  # edited by hand: the engine closes a pause before it ends a mission
+        (self.dir / "punk-records.json").write_text(json.dumps(doc), encoding="utf-8")
+        self.assert_cli_rejects(("append", "--draft-file", "-"), "mission is aborted; nothing can be appended",
+                                stdin=self.GOOD)
+
+    # -- the draft text --------------------------------------------------
+    def test_text_that_is_not_a_list_of_drafts(self):
+        bom = b"\xef\xbb\xbf"
+        start = "drafts are not valid JSON: Expecting value: line 1 column 1 (char 0)"
+        after_newline = "drafts are not valid JSON: Expecting value: line 2 column 1 (char 1)"
+        not_a_list = "drafts must be a non-empty JSON array"
+        self.prepare("active")
+        before = self.snapshot()
+        for data, message in (
+            (b"", start),
+            (b"   ", "drafts are not valid JSON: Expecting value: line 1 column 4 (char 3)"),
+            (b"\n", after_newline),
+            (b"\r\n", None),  # depends on the source, see below
+            (bom, start),
+            (bom + bom + self.GOOD.encode(), "drafts are not valid JSON: Unexpected UTF-8 BOM (decode using "
+                                             "utf-8-sig): line 1 column 1 (char 0)"),
+            (b"{}", not_a_list),
+            (b"null", not_a_list),
+            (b'"[]"', not_a_list),
+            (b"[]", not_a_list),
+        ):
+            for source in ("-", "file"):
+                with self.subTest(data=data, source=source):
+                    expected = message or (after_newline if source == "file" else
+                                           "drafts are not valid JSON: Expecting value: line 2 column 1 (char 2)")
+                    self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [expected]}))
+        # A file is read with universal newlines, stdin is not: the position in the message differs.
+        for data, in_file, on_stdin in (
+            (b'[\r\n{"a" 1}]', "line 2 column 6 (char 7)", "line 2 column 6 (char 8)"),
+            (b'[\r{"a" 1}]', "line 2 column 6 (char 7)", "line 1 column 8 (char 7)"),
+        ):
+            for source, where in (("file", in_file), ("-", on_stdin)):
+                with self.subTest(data=data, source=source):
+                    message = f"drafts are not valid JSON: Expecting ':' delimiter: {where}"
+                    self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [message]}))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_stdin_that_is_not_utf8(self):
+        self.prepare("active")
+        before = self.snapshot()
+        for data in (b"\xff[]", self.GOOD.encode("utf-16")):
+            with self.subTest(data=data[:4]):
+                with self.assertRaises(UnicodeDecodeError) as caught:
+                    data.decode("utf-8-sig")
+                message = f"cannot read drafts from -: {caught.exception}"
+                self.assertEqual(self.raw_append(data), (1, {"ok": False, "errors": [message]}))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_how_an_accepted_text_is_taken(self):
+        content = "﻿  Revisión — señal débil.\r\nSecond line.\n"
+        escaped = json.dumps([draft(self.EDISON, "proposal", content)])
+        raw = json.dumps([draft(self.EDISON, "proposal", content)], ensure_ascii=False, indent=2)
+        bom = b"\xef\xbb\xbf"
+        cases = (
+            ("escaped", escaped.encode()),
+            ("UTF-8", raw.encode("utf-8")),
+            ("byte order mark", bom + raw.encode("utf-8")),
+            ("final newline", raw.encode("utf-8") + b"\n"),
+            ("CRLF lines", raw.replace("\n", "\r\n").encode("utf-8") + b"\r\n"),
+            ("blanks around", b" \n\t" + raw.encode("utf-8") + b"\n  \n"),
+        )
+        for number, (name, data) in enumerate(cases):
+            for source in ("-", "file"):
+                with self.subTest(name, source=source):
+                    self.prepare("active", f"text-{number}-{source}")
+                    code, out = self.raw_append(data, source)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(self.doc()["records"][-1]["content"], content)
+
+    def test_blank_content_is_accepted_outside_a_refusal(self):
+        for number, content in enumerate(("", "   ")):
+            with self.subTest(content=content):
+                self.prepare("active", f"blank-{number}")
+                self.append(draft(self.EDISON, "proposal", content))
+                self.assertEqual(self.doc()["records"][-1]["content"], content)
+
+    def test_what_argparse_does_with_the_draft_file_option(self):
+        self.prepare("active")
+        before = self.snapshot()
+        for args in ((), ("--draft-file",), ("--draft-file", "-", "extra"), ("--draft-file", "a", "b"),
+                     ("--draft-text", self.GOOD)):
+            with self.subTest(args=args):
+                self.assert_cli_rejects(("append", *args), "invalid arguments (see --help)")
+        absent = str(Path(self._tmp.name) / "absent.json")
+        message = unreadable_error("drafts", absent)
+        for name, args in (("the last one wins", ("--draft-file", "-", "--draft-file", absent)),
+                           ("abbreviated", ("--draft", absent))):
+            with self.subTest(name):
+                self.assert_cli_rejects(("append", *args), message, stdin=self.GOOD)
+        self.assertEqual(self.snapshot(), before)
+
+    # -- error messages --------------------------------------------------
+    def assert_rejected(self, drafts, *errors):
+        with self.subTest(errors=errors):
+            self.assertEqual(self.append_error(json.dumps(drafts)), list(errors))
+
+    def test_messages_for_any_draft(self):
+        self.prepare("active")  # light: IDEATION / edison
+        edison, d = self.EDISON, draft(self.EDISON, "proposal")
+        none = "IDEATION must produce at least one 'proposal' record"
+        self.assert_rejected(["x"], "draft[0]: must be an object", none)
+        self.assert_rejected([{**d, "phase": "p", "id": "i", "iteration": 0, "created_at": "c", "zz": 1, "aa": 2}],
+                             "draft[0]: 'created_at' is assigned by the runtime and must not be present",
+                             "draft[0]: 'id' is assigned by the runtime and must not be present",
+                             "draft[0]: 'iteration' is assigned by the runtime and must not be present",
+                             "draft[0]: 'phase' is assigned by the runtime and must not be present",
+                             "draft[0]: unknown field 'aa'",
+                             "draft[0]: unknown field 'zz'")
+        self.assert_rejected([{}],
+                             "draft[0]: missing required field 'author'",
+                             "draft[0]: missing required field 'content'",
+                             "draft[0]: missing required field 'refs'",
+                             "draft[0]: missing required field 'type'",
+                             none)
+        self.assert_rejected([{**d, "author": 5}], "draft[0]: 'author' must be a string")
+        self.assert_rejected([{**d, "author": "stella"}],
+                             "draft[0]: author 'stella' is not the active satellite 'punk-03-edison' for IDEATION")
+        self.assert_rejected([{**d, "type": 5}], "draft[0]: 'type' must be a string", none)
+        self.assert_rejected(
+            [draft(edison, "approval"), d],
+            "draft[0]: type 'approval' is not allowed in IDEATION (expected 'proposal', 'refusal', 'note' or 'flag')")
+        self.assert_rejected([{**d, "content": None}], "draft[0]: content must be a string")
+        self.assert_rejected([{**d, "refs": "r-001"}], "draft[0]: refs must be an array of record ids")
+        self.assert_rejected([{**d, "refs": ["r-009", "r-001", "r-008"]}],
+                             "draft[0]: ref 'r-009' does not exist", "draft[0]: ref 'r-008' does not exist")
+        self.assert_rejected([{**d, "blocking": True}], "draft[0]: 'blocking' is only allowed on a critique")
+        self.assert_rejected([{**d, "verdict": "APPROVED"}],
+                             "draft[0]: 'verdict' is only allowed on a verdict record")
+        self.assert_rejected([{**d, "ready_to_close": True, "flag_resolutions": [], "reason": "x", "gaps": [],
+                               "sources": [], "provenance": "x"}],
+                             "draft[0]: 'provenance' is only allowed on a finding record",
+                             "draft[0]: 'sources' is only allowed on a finding record",
+                             "draft[0]: 'gaps' is only allowed on a finding record",
+                             "draft[0]: 'reason' is only allowed on a refusal record",
+                             "draft[0]: 'flag_resolutions' is only allowed on a verdict record",
+                             "draft[0]: 'ready_to_close' is only allowed on an ops_log record")
+        self.assert_rejected([draft(edison, "flag"), d], "draft[0]: a flag requires at least one id in 'refs'")
+        self.assert_rejected([draft(edison, "note")], none)
+        self.assert_rejected([refusal(edison, reason="tired")],
+                             "draft[0]: a refusal requires 'reason' capability_mismatch, missing_input "
+                             "or constraint_conflict")
+        self.assert_rejected([refusal(edison, content="  \n")], "draft[0]: a refusal requires a non-empty 'content'")
+        self.assert_rejected([refusal(edison), refusal(edison)], "only one 'refusal' record is allowed per append")
+        self.assert_rejected([refusal(edison), d], "write the expected proposal or a refusal, not both")
+        self.assert_rejected([refusal(edison), refusal(edison), d, "x"],
+                             "draft[3]: must be an object",
+                             "only one 'refusal' record is allowed per append",
+                             "write the expected proposal or a refusal, not both")
+        # Every draft is checked, and their errors come in draft order.
+        self.assert_rejected([{**d, "content": 1}, {**d, "refs": ["r-009"]}],
+                             "draft[0]: content must be a string", "draft[1]: ref 'r-009' does not exist")
+        # The schema has the last word, once the drafts pass.
+        self.assert_rejected([{**d, "confidence": 7}],
+                             "punk-records schema violation at records/1/confidence: 7 is greater than the maximum of 1")
+
+    def test_messages_for_findings(self):
+        self.init("standard")
+        p = self.PYTHAGORAS
+        base = {"author": p, "type": "finding", "content": "C", "refs": [], "provenance": "unsourced", "sources": []}
+        source = {"locator": "u", "access": "opened"}
+        without = {k: v for k, v in base.items() if k not in ("provenance", "sources")}
+        self.assert_rejected([without],
+                             "draft[0]: a finding requires 'provenance' external, internal or unsourced",
+                             "draft[0]: a finding requires 'sources' (use [] when there are none)")
+        for field, shape in (("sources", "{locator, access}"), ("gaps", "{question, why_needed}")):
+            self.assert_rejected([{**base, field: "x"}],
+                                 f"draft[0]: '{field}' must be an array of {shape} objects")
+        self.assert_rejected([{**base, "provenance": "external", "sources": ["x"]}],
+                             "draft[0]: sources[0] must be a {locator, access} object")
+        self.assert_rejected(
+            [{**base, "provenance": "external", "sources": [{"locator": " ", "access": "read", "url": "u"}]}],
+            "draft[0]: sources[0] has unknown field 'url'",
+            "draft[0]: sources[0] requires a non-empty 'locator'",
+            "draft[0]: sources[0] requires 'access' opened or snippet")
+        self.assert_rejected([{**base, "provenance": "external"}],
+                             "draft[0]: provenance 'external' requires at least one entry in 'sources'")
+        self.assert_rejected([{**base, "sources": [source]}],
+                             "draft[0]: provenance 'unsourced' requires 'sources' to be []")
+        self.assert_rejected([{**base, "provenance": "internal"}],
+                             "draft[0]: provenance 'internal' requires at least one id in 'refs'")
+        self.assert_rejected([{**base, "gaps": []}], "draft[0]: 'gaps' must not be empty; omit it when there are none")
+        self.assert_rejected([{**base, "gaps": [{"question": "", "why_needed": "  "}, 1]}],
+                             "draft[0]: gaps[1] must be a {question, why_needed} object",
+                             "draft[0]: gaps[0] requires a non-empty 'question'",
+                             "draft[0]: gaps[0] requires a non-empty 'why_needed'")
+
+    def test_messages_for_critiques_verdicts_and_ops_logs(self):
+        self.init("standard", "--max-iterations", "0", "--roster", self.LILITH, self.SHAKA, self.YORK)
+        c = draft(self.LILITH, "critique", blocking=False)
+        self.assert_rejected([draft(self.LILITH, "critique")], "draft[0]: a critique requires boolean 'blocking'")
+        self.assert_rejected([{**c, "blocking": "yes"}], "draft[0]: a critique requires boolean 'blocking'")
+        self.assert_rejected([c, c], "CRITIQUE must contain exactly one 'critique' record")
+        self.append(c)
+        v = draft(self.SHAKA, "verdict", verdict="APPROVED")
+        self.assert_rejected([{**v, "verdict": "NEEDS_REVISION"}],
+                             "draft[0]: NEEDS_REVISION is invalid at iteration 0 (max_iterations 0); "
+                             "choose APPROVED or REJECTED",
+                             "draft[0]: NEEDS_REVISION is invalid because punk-03-edison is not in the roster")
+        self.assert_rejected([v, v], "VERDICT must contain exactly one 'verdict' record")
+        flag = draft(self.SHAKA, "flag", refs=["r-001"])
+        self.assert_rejected([flag, v], "draft[0]: a flag written with a verdict must come after the verdict")
+        self.assert_rejected([{**v, "flag_resolutions": []}],
+                             "draft[0]: 'flag_resolutions' must not be empty; omit it when there is nothing "
+                             "to resolve")
+        code, out = self.run_cli("flag", "--text", "Doubtful.", "--refs", "r-001")
+        self.assertEqual(code, 0, out)  # r-003
+        self.assert_rejected([v], "draft[0]: a verdict must resolve every earlier flag in 'flag_resolutions'; "
+                                  "missing: r-003")
+        upheld = {"flag": "r-003", "decision": "upheld"}
+        self.assert_rejected([{**v, "flag_resolutions": [upheld, upheld, {"flag": "r-001", "decision": "no"}]}],
+                             "draft[0]: flag_resolutions[1]: flag 'r-003' is listed more than once",
+                             "draft[0]: flag_resolutions[2]: 'flag' 'r-001' is not the id of an existing flag record",
+                             "draft[0]: flag_resolutions[2] requires 'decision' upheld or dismissed")
+        self.append({**v, "flag_resolutions": [upheld]})
+        o = draft(self.YORK, "ops_log")
+        self.assert_rejected([{**o, "ready_to_close": "yes"}],
+                             "draft[0]: an ops_log requires boolean 'ready_to_close'")
+
+    def test_a_flag_resolved_by_an_earlier_verdict(self):
+        self.init("light")
+        self.run_cli("flag", "--text", "Doubtful.", "--refs", "r-001")  # r-002
+        self.append(draft(self.EDISON, "proposal"))
+        upheld = [{"flag": "r-002", "decision": "upheld"}]
+        self.append(draft(self.SHAKA, "verdict", verdict="NEEDS_REVISION", flag_resolutions=upheld))  # r-004
+        self.append(draft(self.EDISON, "revision"))
+        self.assert_rejected([draft(self.SHAKA, "verdict", verdict="APPROVED", flag_resolutions=upheld)],
+                             "draft[0]: flag_resolutions[0]: flag 'r-002' was already resolved by verdict 'r-004'")
+
+    def test_a_failed_save_is_reported_and_changes_nothing(self):
+        self.prepare("active")
+        before = self.snapshot()
+        stdout = io.StringIO()
+        with mock.patch.object(os, "replace", side_effect=OSError("boom")):
+            with contextlib.redirect_stdout(stdout):
+                code = punk_records.main(["append", "--draft-file", self.text_file(self.GOOD.encode()),
+                                          "--mission-dir", str(self.dir)])
+        self.assertEqual((code, json.loads(stdout.getvalue())),
+                         (1, {"ok": False, "errors": ["write failed, nothing was changed: boom"]}))
+        self.assertEqual(self.snapshot(), before)
+
+    # -- response and effects --------------------------------------------
+    def reach(self, where):
+        """A mission stopped right before the delivery of the cell called `where`."""
+        e, li, s, p, a, y = self.EDISON, self.LILITH, self.SHAKA, self.PYTHAGORAS, self.ATLAS, self.YORK
+        proposal, approved = draft(e, "proposal"), draft(s, "verdict", verdict="APPROVED")
+        calm, blocking = draft(li, "critique", blocking=False), draft(li, "critique", blocking=True)
+        missions = {
+            "research": ("standard", (), ()),
+            "research, rounds left": ("standard", ("--research-rounds", "2"), ()),
+            "ideation, with lilith": ("standard", (), (draft(p, "finding"),)),
+            "ideation": ("light", (), ()),
+            "critique": ("standard", (), (draft(p, "finding"), proposal)),
+            "critique, no iterations": ("standard", ("--max-iterations", "0"), (draft(p, "finding"), proposal)),
+            "critique, no edison": ("standard", ("--roster", li, s), ()),
+            "revision, with lilith": ("standard", (), (draft(p, "finding"), proposal, blocking)),
+            "revision": ("light", (), (proposal, draft(s, "verdict", verdict="NEEDS_REVISION"))),
+            "verdict": ("light", (), (proposal,)),
+            "verdict, hitl": ("light", ("--hitl-after-verdict",), (proposal,)),
+            "verdict, atlas": ("light", ("--roster", e, s, a), (proposal,)),
+            "verdict, york": ("light", ("--roster", e, s, y), (proposal,)),
+            "execution": ("light", ("--roster", e, s, a), (proposal, approved)),
+            "execution, york": ("light", ("--roster", e, s, a, y), (proposal, approved)),
+            "operations": ("light", ("--roster", e, s, y), (proposal, approved)),
+        }
+        mode, extra, delivered = missions[where]
+        self.dir = Path(tempfile.mkdtemp(dir=self._tmp.name)) / "mission"
+        self.init(mode, *extra)
+        for d in delivered:
+            self.append(d)
+            if d["type"] == "verdict" and where.startswith("execution"):
+                code, out = self.run_cli("approve")
+                self.assertEqual(code, 0, out)
+
+    def assert_delivery(self, drafts, events, state, nxt):
+        """Append the drafts and check everything that is answered and written.
+
+        events: what follows the record_written and satellite_idle events, as (type, actor, payload);
+        state: the fields of the mission state that change; nxt: `next` without the context.
+        """
+        doc, seen, files = self.doc(), self.events(), self.snapshot()
+        phase, iteration = doc["state"]["phase"], doc["state"]["iteration"]
+        sender = drafts[0]["author"]
+        first = len(doc["records"]) + 1
+        ids = [f"r-{first + i:03d}" for i in range(len(drafts))]
+        code, out = self.run_cli("append", "--draft-file", "-", stdin=json.dumps(drafts))
+        self.assertEqual(code, 0, out)
+        after, appended = self.assert_valid()
+
+        records = after["records"][len(doc["records"]):]
+        self.assertEqual(after["records"][:len(doc["records"])], doc["records"])
+        self.assertEqual([{k: v for k, v in r.items() if k != "created_at"} for r in records],
+                         [{**d, "id": rid, "phase": phase, "iteration": iteration} for rid, d in zip(ids, drafts)])
+        expected = [("record_written", sender, {"record_id": rid, "record_type": d["type"]})
+                    for rid, d in zip(ids, drafts)]
+        expected += [("satellite_idle", sender, {"phase": phase}), *events]
+        self.assertEqual(appended[:len(seen)], seen)
+        new = appended[len(seen):]
+        self.assertEqual([(ev["type"], ev["actor"], list(ev["payload"].items())) for ev in new],
+                         [(kind, actor, list(payload.items())) for kind, actor, payload in expected])
+        for ev in new:
+            self.assertEqual(list(ev), ["ts", "mission_id", "seq", "type", "actor", "payload"])
+        self.assertEqual(after["mission"], doc["mission"])
+        self.assertEqual({k: v for k, v in after["state"].items() if k != "updated_at"},
+                         {**{k: v for k, v in doc["state"].items() if k != "updated_at"}, **state})
+
+        self.assertEqual(list(out), ["ok", "records", "next"])
+        self.assertEqual((out["ok"], out["records"]), (True, ids))
+        self.assertEqual(without_context(out["next"]), nxt)
+        keys, new_files = list(nxt), set()
+        if nxt["action"] == "invoke_satellite":
+            keys += ["context_file", "context_sha256"]
+            context = Path(out["next"]["context_file"])
+            self.assertTrue(context.name.endswith(f"-{nxt['actor']}.json"), context.name)
+            self.assertEqual(hashlib.sha256(context.read_bytes()).hexdigest(), out["next"]["context_sha256"])
+            self.assertEqual(ctx_of(out["next"])["state"]["phase"], nxt["phase"])
+            new_files = {context.relative_to(self.dir).as_posix()}
+        self.assertEqual(list(out["next"]), keys)
+        now_there = self.snapshot()
+        self.assertEqual(set(now_there) - set(files), new_files)
+        self.assertEqual({k for k in files if files[k] != now_there[k]}, {"punk-records.json", "events.jsonl"})
+
+    @staticmethod
+    def moved(frm, to, **extra):
+        return ("phase_changed", "system", {"from": frm, "to": to, **extra})
+
+    @staticmethod
+    def activated(satellite, phase):
+        return ("satellite_activated", satellite, {"phase": phase})
+
+    @staticmethod
+    def invoke(satellite, phase):
+        return {"phase": phase, "actor": satellite, "action": "invoke_satellite"}
+
+    def entering(self, frm, to, satellite, **extra):
+        """The events, state and next of an ordinary change to a satellite phase."""
+        return [self.moved(frm, to, **extra), self.activated(satellite, to)], self.invoke(satellite, to)
+
+    def completing(self, frm):
+        return ([self.moved(frm, "COMPLETED"), ("mission_completed", "system", {})],
+                {"phase": "COMPLETED", "status": "completed"},
+                {"phase": "COMPLETED", "actor": None, "action": "completed"})
+
+    def test_research_deliveries(self):
+        p, e = self.PYTHAGORAS, self.EDISON
+        gap = [{"question": "Which?", "why_needed": "To choose."}]
+        plain, gaps = draft(p, "finding"), draft(p, "finding", gaps=gap)
+        events, nxt = self.entering("RESEARCH", "IDEATION", e)
+        for where, drafts in (("research", [plain]), ("research", [gaps]), ("research, rounds left", [plain])):
+            with self.subTest(where, gaps="gaps" in drafts[0]):
+                self.reach(where)
+                self.assert_delivery(drafts, events, {"phase": "IDEATION"}, nxt)
+        with self.subTest("a gap in any finding opens another round"):
+            self.reach("research, rounds left")
+            again, nxt_again = self.entering("RESEARCH", "RESEARCH", p, research_round=2)
+            self.assert_delivery([gaps, plain], again, {"research_round": 2}, nxt_again)
+        with self.subTest("the last round, with gaps of its own"):
+            self.assert_delivery([gaps], events, {"phase": "IDEATION"}, nxt)
+
+    def test_ideation_critique_and_revision_deliveries(self):
+        li, e, s = self.LILITH, self.EDISON, self.SHAKA
+        calm, blocking = draft(li, "critique", blocking=False), draft(li, "critique", blocking=True)
+        for where, drafts, frm, to, satellite, iteration in (
+            ("ideation, with lilith", [draft(e, "proposal")], "IDEATION", "CRITIQUE", li, None),
+            ("ideation", [draft(e, "proposal"), draft(e, "proposal", "Other.")], "IDEATION", "VERDICT", s, None),
+            ("critique", [calm], "CRITIQUE", "VERDICT", s, None),
+            ("critique", [blocking], "CRITIQUE", "REVISION", e, 1),
+            ("critique, no iterations", [blocking], "CRITIQUE", "VERDICT", s, None),
+            ("critique, no edison", [blocking], "CRITIQUE", "VERDICT", s, None),
+            ("revision, with lilith", [draft(e, "revision")], "REVISION", "CRITIQUE", li, None),
+            ("revision", [draft(e, "revision")], "REVISION", "VERDICT", s, None),
+        ):
+            with self.subTest(where, to=to):
+                self.reach(where)
+                events, nxt = self.entering(frm, to, satellite)
+                state = {"phase": to, **({"iteration": iteration} if iteration else {})}
+                self.assert_delivery(drafts, events, state, nxt)
+
+    def test_verdict_deliveries(self):
+        s, e, y = self.SHAKA, self.EDISON, self.YORK
+        approved = draft(s, "verdict", verdict="APPROVED")
+        with self.subTest("approved, nothing left"):
+            self.reach("verdict")
+            self.assert_delivery([approved], *self.completing("VERDICT"))
+        for where, reason in (
+            ("verdict, hitl", "Approve the verdict before the mission continues."),
+            ("verdict, atlas", "Approve the verdict before punk-05-atlas starts execution."),
+        ):
+            with self.subTest(where):
+                self.reach(where)
+                request = {"kind": "approval", "reason": reason, "record_id": "r-003"}
+                self.assert_delivery(
+                    [approved],
+                    [self.moved("VERDICT", "HITL_APPROVAL"), ("hitl_requested", "system", request)],
+                    {"phase": "HITL_APPROVAL"},
+                    {**APPROVAL_PAUSE})
+        with self.subTest("approved, york"):
+            self.reach("verdict, york")
+            events, nxt = self.entering("VERDICT", "OPERATIONS", y)
+            self.assert_delivery([approved], events, {"phase": "OPERATIONS"}, nxt)
+        with self.subTest("needs revision"):
+            self.reach("verdict")
+            events, nxt = self.entering("VERDICT", "REVISION", e)
+            self.assert_delivery([draft(s, "verdict", verdict="NEEDS_REVISION"),
+                                  draft(s, "flag", refs=["r-002"])],
+                                 events, {"phase": "REVISION", "iteration": 1}, nxt)
+        with self.subTest("rejected"):
+            self.reach("verdict")
+            self.assert_delivery(
+                [draft(s, "verdict", verdict="REJECTED")],
+                [self.moved("VERDICT", "FAILED"),
+                 ("mission_failed", "system", {"reason": "Verdict REJECTED (r-003)", "record_id": "r-003"})],
+                {"phase": "FAILED", "status": "failed"},
+                {"phase": "FAILED", "actor": None, "action": "failed"})
+
+    def test_execution_and_operations_deliveries(self):
+        a, y = self.ATLAS, self.YORK
+        with self.subTest("execution, york"):
+            self.reach("execution, york")
+            events, nxt = self.entering("EXECUTION", "OPERATIONS", y)
+            self.assert_delivery([draft(a, "artifact")], events, {"phase": "OPERATIONS"}, nxt)
+        with self.subTest("execution"):
+            self.reach("execution")
+            self.assert_delivery([draft(a, "artifact"), draft(a, "artifact", "Two.")], *self.completing("EXECUTION"))
+        ready, missing = draft(y, "ops_log"), draft(y, "ops_log", ready_to_close=False)
+        with self.subTest("ready"):
+            self.reach("operations")
+            self.assert_delivery([ready, ready], *self.completing("OPERATIONS"))
+        for name, drafts, record_id in (
+            ("not ready", [missing], "r-004"),
+            ("not ready, then ready", [missing, ready], "r-004"),
+            ("ready, then not ready twice", [ready, missing, missing], "r-006"),
+        ):
+            with self.subTest(name):
+                self.reach("operations")
+                request = {"kind": "ops_not_ready",
+                           "reason": "punk-06-york reports that the mission is not ready to close.",
+                           "record_id": record_id}
+                self.assert_delivery(drafts, [("hitl_requested", "system", request)], {}, ops_pause(record_id))
+
+    def refusal_delivery(self, drafts, record_id, phase, decisions=("reactivate", "incomplete", "abort")):
+        refused = next(d for d in drafts if d["type"] == "refusal")
+        request = {"kind": "refusal", "reason": refused["reason"], "record_id": record_id}
+        self.assert_delivery(drafts, [("hitl_requested", "system", request)], {},
+                             {"phase": phase, "actor": "stella", "action": "await_hitl", "kind": "refusal",
+                              "decisions": list(decisions), "record_id": record_id})
+
+    def test_refusal_deliveries_in_every_phase(self):
+        for where, satellite, record_id in (
+            ("research, rounds left", self.PYTHAGORAS, "r-002"),
+            ("ideation", self.EDISON, "r-002"),
+            ("critique", self.LILITH, "r-004"),
+            ("revision", self.EDISON, "r-004"),
+            ("verdict", self.SHAKA, "r-003"),
+            ("execution", self.ATLAS, "r-005"),
+            ("operations", self.YORK, "r-004"),
+        ):
+            with self.subTest(where):
+                self.reach(where)
+                self.refusal_delivery([refusal(satellite)], record_id, self.doc()["state"]["phase"])
+        with self.subTest("with a note and a flag"):
+            self.reach("ideation")
+            self.refusal_delivery([draft(self.EDISON, "note"), refusal(self.EDISON),
+                                   draft(self.EDISON, "flag", refs=["r-001"])], "r-003", "IDEATION")
+
+    def test_the_retry_after_a_reactivation(self):
+        with self.subTest("it refuses again"):
+            self.reach("ideation")
+            self.refuse()
+            self.reactivate()
+            self.refusal_delivery([refusal(self.EDISON, "capability_mismatch")], "r-004", "IDEATION",
+                                  ("incomplete", "abort"))
+        with self.subTest("it delivers"):
+            self.reach("ideation")
+            self.refuse()
+            self.reactivate()
+            events, nxt = self.entering("IDEATION", "VERDICT", self.SHAKA)
+            self.assert_delivery([draft(self.EDISON, "proposal", refs=["r-002", "r-003"])],
+                                 events, {"phase": "VERDICT"}, nxt)
+
+    def test_the_stored_record_has_a_fixed_key_order(self):
+        self.init("standard")
+        finding = {"gaps": [{"question": "Q", "why_needed": "W"}], "sources": [], "provenance": "unsourced",
+                   "confidence": 0.5, "refs": [], "content": "C", "type": "finding", "author": self.PYTHAGORAS}
+        self.append(finding)
+        self.assertEqual(list(self.doc()["records"][-1]),
+                         ["id", "author", "type", "phase", "iteration", "content", "refs",
+                          "confidence", "provenance", "sources", "gaps", "created_at"])
+
+
 if __name__ == "__main__":
     unittest.main()
