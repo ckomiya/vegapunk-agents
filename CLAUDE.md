@@ -17,6 +17,9 @@ Examples consume the framework; the framework never depends on examples.
 ### `core/` is the single source of truth
 Flavors implement `core/`; they never redefine roles or protocol. If a flavor needs a behavior change, update `core/` first, then the flavor.
 
+### Shared Punk Records code (`flavors/_shared/punk_core/`)
+`flavors/_shared/punk_core/` is the single source of the reusable Punk Records package. The copies inside flavors (flavor 01: `flavors/01-claude-code/.claude/vegapunk/punk_core/`) are GENERATED: never edit them by hand, and flavors never read `_shared/` or `core/` at run time. For any change to `punk_core`: edit `_shared/`, run `python flavors/01-claude-code/tools/generate_agents.py`, then `--check`, and run the flavor's tests before calling it done. The flavor's `punk_records.py` is only the CLI adapter.
+
 ### Canonical naming
 Use these exact names everywhere (kebab-case for files):
 - Orchestrator: `stella`

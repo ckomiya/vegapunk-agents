@@ -5,7 +5,7 @@ Copyright 2026 Christian Gonzales Komiya
 
 # Flavor 01 — Claude Code (native)
 
-Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pattern (and Conceptual Framework)**) with Claude Code native features: six generated subagents (`punk-01-shaka` … `punk-06-york`), an engine skill (`/vegapunk`) run by the main session, and a deterministic Python script (`punk_records.py`) that owns Punk Records and the mission lifecycle.
+Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pattern (and Conceptual Framework)**) with Claude Code native features: six generated subagents (`punk-01-shaka` … `punk-06-york`), an engine skill (`/vegapunk`) run by the main session, and a deterministic Python layer that owns Punk Records and the mission lifecycle: the CLI adapter `punk_records.py` on top of the shared `punk_core` package (see [Structure of the runtime code](#structure-of-the-runtime-code)).
 
 - **Status:** implements core 0.3.1 (refusals, research rounds, flags, `ready_to_close` and the `incomplete` state), covered by unit tests and observed in three real full-mode runs (P10 and P11 with v0.3.0 and P12 with v0.3.1, in [Measured runs](#measured-runs)). They are single runs and guarantee nothing. Not exercised in real runs, only in unit tests: flags and the flag gate, and an `ops_not_ready` pause ending in `incomplete`.
 - Missions created with v0.2.0 (`schema_version` `"0.1.0"`) are not read by this version, and there is no migration: start a new mission.
@@ -41,7 +41,7 @@ flowchart LR
 
 ## Install
 
-1. Copy `flavors/01-claude-code/.claude/` into the root of your project, merging it with an existing `.claude/` folder if you have one (do not overwrite your own settings). It holds `agents/`, `skills/vegapunk/` and `vegapunk/` (the script, schemas and `roles.json`).
+1. Copy `flavors/01-claude-code/.claude/` into the root of your project, merging it with an existing `.claude/` folder if you have one (do not overwrite your own settings). It holds `agents/`, `skills/vegapunk/` and `vegapunk/` (the `punk_records.py` adapter, its `punk_core/` package, the schemas and `roles.json`).
 2. Add `.vegapunk/` to your `.gitignore` (mission folders).
 3. Tip: user-level hooks, plugins and MCP servers load into every session and add context to every engine call. Disable what you do not need when measuring, e.g. a project `.claude/settings.local.json` with `{"disableAllHooks": true}`.
 4. Permissions: the skill's `allowed-tools` only covers the first turn, so expect permission prompts for `python .claude/vegapunk/punk_records.py` and for writes under `.vegapunk/`. Allowing them for the session is enough.
@@ -251,8 +251,24 @@ A model that breaks the draft contract fails visibly: `punk_records.py` rejects 
 - v0.3.1 states that the JSON contract covers only the final response and that satellites use their tools before it (shared protocol, the engine's fixed invocation text and the runtime rules). See [the isolated test](#v031-the-json-only-misreading-isolated-test).
 - A satellite can still wrap its final JSON in prose or a code fence; the script rejects it and the engine retries once. Seen in 4 of 20 isolated `claude -p` attempts after the fix, and in 0 of 8 interactive ones.
 
+## Structure of the runtime code
+
+`.claude/vegapunk/punk_records.py` is the CLI adapter: option parsing, reading files and stdin, JSON output and exit codes (`0` on success, `1` with an `errors` list on failure). It also starts under `python -P`. The logic itself lives in the `punk_core` package, whose source is [`flavors/_shared/punk_core/`](../_shared/punk_core/):
+
+| Module | Role |
+|---|---|
+| `protocol.py` | Constants of the protocol (file names, schema version, satellites, default rosters, draft fields, enums) and `EngineError`. |
+| `storage.py` | JSON and schema helpers, loading the runtime files, atomic multi-file writes and the schema-version check. |
+| `drafts.py` | Validation of satellite drafts (fields per record type, findings, flag resolutions). |
+| `context.py` | Selection of the records each satellite may read, and building and writing its context file. |
+| `mission.py` | The in-memory `Mission` (phases, pauses, events, records), `load_mission` and `commit`. |
+| `views.py` | Read-only views (status, `show`, timeline, sources, context) and the final report. |
+| `actions.py` | Mission operations behind the subcommands: `init`, append drafts, `approve`, `decide`, notes, flags, `abort`, fail. |
+
+The copy in `.claude/vegapunk/punk_core/` is **generated**: never edit it by hand. At run time the flavor reads neither `core/` nor `_shared/`, only its own copy, which is what lets you copy `.claude/` into another project.
+
 ## Development
 
-- The generator builds the subagents, `roles.json`, the schema copies and `SKILL.md` from `core/` and `templates/`. `--check` fails if anything drifts (CI: `validate-flavor-01.yml`, also triggered by changes in `core/`). Never edit generated files by hand.
-- Tests: `python -m unittest discover -s flavors/01-claude-code/tests`
+- The generator builds the subagents, `roles.json`, the schema copies, `SKILL.md` and the `punk_core` copy from `core/`, `templates/` and `flavors/_shared/punk_core/`. `--check` fails if anything drifts (CI: `validate-flavor-01.yml`, step "Check generated agents are up to date", also triggered by changes in `core/` and `flavors/_shared/`). Never edit generated files by hand. To change `punk_core`, edit `flavors/_shared/punk_core/`, run `python flavors/01-claude-code/tools/generate_agents.py` and then `--check`.
+- Tests (CI step "Run Punk Records tests"): `python -m unittest discover -s flavors/01-claude-code/tests`
 - Development dependencies are listed in `requirements.txt`.
