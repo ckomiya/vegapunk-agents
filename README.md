@@ -17,6 +17,56 @@ Each satellite has a **deliberate cognitive bias** (the optimist, the critic, th
 
 The framework is use-case agnostic and implementation agnostic: one specification in `core/`, many runtimes in `flavors/`.
 
+## Try it
+
+### What you can try today
+
+- **Run a mission with Claude Code (flavor 01).** This is the only complete path today: [`flavors/01-claude-code`](flavors/01-claude-code/README.md).
+- **Check the repo without a model.** `python core/tools/validate_core.py` validates the core spec, and `python -B -m unittest discover -s flavors/01-claude-code/tests` runs the flavor's test suite (it takes several minutes). Both need no model and no network. Install the dev dependencies first: `pip install -r core/tools/requirements.txt`.
+- **Read evidence from real runs.** The measured missions (tokens, calls, outcomes) are in the [flavor README](flavors/01-claude-code/README.md#measured-runs), and the release notes of [v0.3.0](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.0) and [v0.3.1](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.1) describe what changed and what was observed.
+
+### Quick start (flavor 01)
+
+1. Install the one runtime dependency (Python 3.10+):
+
+   ```
+   pip install "jsonschema>=4,<5"
+   ```
+
+2. Copy `flavors/01-claude-code/.claude/` into the root of your own project, merging it with an existing `.claude/` folder if you have one (do not overwrite your own settings).
+3. Add `.vegapunk/` to your project's `.gitignore`: that is where missions are stored.
+4. Optional check, no model involved. From your project root:
+
+   ```
+   python -B .claude/vegapunk/punk_records.py --help
+   ```
+
+   It should list the subcommands (`init`, `append`, `status`, `report`, ...).
+5. Open Claude Code in your project, type `/vegapunk` by hand, and then paste your goal in the next message (pasting text that starts with `/vegapunk` is rejected). For example:
+
+   > Decide whether a pocket-sized plant-watering reminder device is worth building. Constraints: solo founder, 3 months, no hardware budget. Done when there is a go/no-go recommendation with the main risks.
+
+   The engine helps you refine the outcome, constraints and done-criteria, suggests a mode (light, standard or full), and waits for your explicit confirmation before it creates the mission. Expect permission prompts for `python .claude/vegapunk/punk_records.py` and for writes under `.vegapunk/`.
+6. Follow the mission. Each satellite runs in turn and the engine pauses whenever it needs a decision from you. When the mission ends, look in `.vegapunk/missions/<id>/`:
+   - `deliverable.md`: the final report (deliverable, verdict and, when present, the operations check and any refusals).
+   - `punk-records.json`: the shared memory, with every record each satellite wrote, validated against the core schema.
+   - `events.jsonl`: the append-only event log of the mission.
+
+   To read the history as a timeline, run `python -B .claude/vegapunk/punk_records.py timeline --mission-dir .vegapunk/missions/<id>` (read-only, no model).
+
+Step 5 requires Claude Code; steps 1–4 do not.
+
+### What is coming
+
+The LangGraph flavor and a Startup Validator demo that runs without Claude Code are planned for 0.4.0; the visualizer comes after that.
+
+### Requirements and notes
+
+- Python 3.10+ and `jsonschema` (flavor 01). Claude Code v2.1.271+ is recommended; older versions work but cost more tokens.
+- A Claude subscription (Pro or Max) or an API key.
+- A full mission uses a lot of tokens: with a subscription it counts toward your plan's usage limits, and with an API key you pay per token. The measured runs range from about 1 million tokens (light mode) to about 10.8 million (full mode), where it was recorded, the engine accounted for most of it (82–98% of tokens); see [Usage and cost](flavors/01-claude-code/README.md#usage-and-cost) and [When not to use it](#when-not-to-use-it). Start with light mode.
+- You are Stella: the satellites never act on their own. Critical actions, such as approving the plan before execution, wait for your decision.
+
 ## Architecture overview
 
 - **Stella** — the orchestrator, i.e. you. Sets goals, picks the activation mode, and approves critical actions (human-in-the-loop).
