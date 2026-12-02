@@ -15,6 +15,8 @@ from punk_core.protocol import (
     SCHEMA_VERSION,
     SATELLITES,
     DEFAULT_ROSTERS,
+    PAUSE_KINDS,
+    DECISIONS,
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_RESEARCH_ROUNDS,
     DRAFT_WORDS,
@@ -90,6 +92,8 @@ def _write_stella_record(
     if not text.strip():
         raise EngineError(f"{rtype} text must not be empty")
     refs = list(refs or [])
+    if rtype == "flag" and not refs:  # a note may have no refs; a flag points at the suspect records
+        raise EngineError("flag refs must not be empty")
     ids = {r["id"] for r in m.doc["records"]}
     missing = [rid for rid in refs if rid not in ids]
     if missing:
@@ -121,6 +125,8 @@ def decide(
     if not pause or pause["kind"] == "approval":
         raise EngineError("decide is only valid while a refusal or ops_not_ready pause is pending")
     kind = pause["kind"]
+    if decision not in DECISIONS:
+        raise EngineError(f"unknown decision {decision!r}; valid: {', '.join(DECISIONS)}")
     if (kind, decision) in (("refusal", "close"), ("ops_not_ready", "reactivate")):
         raise EngineError(
             f"{decision} is not valid at this pause (kind: {kind}); "
@@ -145,6 +151,8 @@ def decide(
         note = note() if callable(note) else note
         if note is None or not note.strip():
             raise EngineError("reactivate requires a non-empty note (--note or --note-file)")
+        if kind not in PAUSE_KINDS:  # approval and ops_not_ready are refused above
+            raise EngineError(f"unknown pause kind {kind!r}; valid: {', '.join(PAUSE_KINDS)}")
         m.add_event("hitl_resolved", "stella", {"decision": "reactivate"})
         m.add_record("stella", "note", note, [pause["record_id"]], {})
         m.add_event("satellite_activated", satellite, {"phase": m.phase})
@@ -255,14 +263,17 @@ def init_mission(
         errors.append("--search-limit must be >= 0")
     if research_rounds < 1:
         errors.append("--research-rounds must be >= 1")
-    roster = list(roster) if roster else list(DEFAULT_ROSTERS[mode])
-    bad = [r for r in roster if r not in SATELLITES]
-    if bad:
-        errors.append(f"roster has non-canonical ids: {bad}")
-    if len(set(roster)) != len(roster):
-        errors.append("roster has duplicate ids")
-    if "punk-01-shaka" not in roster:
-        errors.append("roster must include punk-01-shaka (only Shaka issues verdicts)")
+    if mode not in DEFAULT_ROSTERS:
+        errors.append(f"unknown mode {mode!r}; valid: {', '.join(DEFAULT_ROSTERS)}")
+    roster = list(roster) if roster else list(DEFAULT_ROSTERS.get(mode, ()))
+    if roster:  # empty only for an unknown mode without a roster: that error is already listed
+        bad = [r for r in roster if r not in SATELLITES]
+        if bad:
+            errors.append(f"roster has non-canonical ids: {bad}")
+        if len(set(roster)) != len(roster):
+            errors.append("roster has duplicate ids")
+        if "punk-01-shaka" not in roster:
+            errors.append("roster must include punk-01-shaka (only Shaka issues verdicts)")
     if (directory / RECORDS_FILE).exists():
         errors.append(f"a mission already exists in {directory}")
     if errors:

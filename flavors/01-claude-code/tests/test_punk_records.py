@@ -5713,5 +5713,281 @@ class InitApiTests(Base):
                 shutil.rmtree(self.by_api)
 
 
+class CoreGuardBase(OpsBase):
+    """Invalid arguments of the core (mode, decision, flag refs, pause kind) raise one clear EngineError."""
+
+    prepare = DecideTests.prepare
+
+    def tree(self, folder):
+        """Every file (by hash) and every folder under `folder`; "absent" if it does not exist."""
+        folder = Path(folder)
+        if not folder.exists():
+            return "absent"
+        return {
+            "files": {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in sorted(folder.rglob("*")) if p.is_file()},
+            "dirs": [p.relative_to(folder).as_posix() for p in sorted(folder.rglob("*")) if p.is_dir()],
+        }
+
+    def assert_rejected(self, folder, call, errors):
+        """`call()` raises EngineError(errors) and leaves the folder byte for byte as it was."""
+        before = self.tree(folder)
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            call()
+        self.assertEqual(caught.exception.errors, errors)
+        self.assertEqual(self.tree(folder), before)
+
+
+class InitModeGuardTests(CoreGuardBase):
+    UNKNOWN = "unknown mode 'bogus'; valid: light, standard, full"
+
+    def call(self, folder, **kwargs):
+        kwargs = {"mission_id": "m1", "goal": "A goal.", "mode": "bogus", **kwargs}
+        return punk_actions.init_mission(folder, runtime_dir=VEGAPUNK_DIR, **kwargs)
+
+    def test_an_unknown_mode_is_rejected_and_no_folder_is_created(self):
+        fresh = Path(self._tmp.name) / "fresh"
+        for roster in (None, ["punk-01-shaka"], ["punk-03-edison", "punk-01-shaka"]):
+            with self.subTest(roster=roster):
+                self.assert_rejected(fresh, lambda: self.call(fresh, roster=roster), [self.UNKNOWN])
+                self.assertFalse(fresh.exists())
+
+    def test_the_message_names_the_value_received(self):
+        fresh = Path(self._tmp.name) / "fresh"
+        for mode, shown in (("Light", "'Light'"), ("", "''"), (None, "None")):
+            with self.subTest(mode=mode):
+                self.assert_rejected(fresh, lambda: self.call(fresh, mode=mode),
+                                     [f"unknown mode {shown}; valid: light, standard, full"])
+
+    def test_an_existing_mission_is_left_as_it_was(self):
+        self.init("light")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir),
+                             [self.UNKNOWN, f"a mission already exists in {self.dir}"])
+
+    def test_an_existing_empty_folder_stays_empty(self):
+        empty = Path(self._tmp.name) / "empty"
+        empty.mkdir()
+        self.assert_rejected(empty, lambda: self.call(empty), [self.UNKNOWN])
+        self.assertEqual(list(empty.iterdir()), [])
+
+    def test_the_mode_error_joins_the_other_option_errors_in_order(self):
+        fresh = Path(self._tmp.name) / "fresh"
+        self.assert_rejected(
+            fresh, lambda: self.call(fresh, goal=" ", draft_words=0, research_rounds=0),
+            ["the goal must not be empty", "--draft-words must be > 0", "--research-rounds must be >= 1",
+             self.UNKNOWN])
+
+    def test_a_broken_runtime_and_an_unreadable_goal_still_win(self):
+        fresh = Path(self._tmp.name) / "fresh"
+        empty_runtime = Path(self._tmp.name) / "no-runtime"
+        empty_runtime.mkdir()
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            punk_actions.init_mission(fresh, runtime_dir=empty_runtime, mission_id="m1", goal="g", mode="bogus")
+        self.assertTrue(caught.exception.errors[0].startswith("cannot load schemas/roles.json from "))
+
+        def unreadable():
+            raise punk_actions.EngineError("cannot read goal from x")
+
+        self.assert_rejected(fresh, lambda: self.call(fresh, goal=unreadable), ["cannot read goal from x"])
+        self.assertFalse(fresh.exists())
+
+    def test_every_valid_mode_still_starts_with_its_default_roster(self):
+        expected = {
+            "light": ["punk-03-edison", "punk-01-shaka"],
+            "standard": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
+            "full": ["punk-01-shaka", "punk-02-lilith", "punk-03-edison", "punk-04-pythagoras",
+                     "punk-05-atlas", "punk-06-york"],
+        }
+        for mode, roster in expected.items():
+            with self.subTest(mode=mode):
+                folder = Path(self._tmp.name) / mode
+                out = self.call(folder, mode=mode)
+                self.assertIs(out["ok"], True)
+                doc = json.loads((folder / "punk-records.json").read_text(encoding="utf-8"))
+                self.assertEqual((doc["mission"]["mode"], doc["mission"]["roster"]), (mode, roster))
+                self.assertEqual((doc["state"]["status"], len(doc["records"])), ("active", 1))
+                first = json.loads((folder / "events.jsonl").read_text(encoding="utf-8").split("\n")[0])
+                self.assertEqual((first["type"], first["payload"]), ("mission_started", {"mode": mode, "roster": roster}))
+
+
+class DecideDecisionGuardTests(CoreGuardBase):
+    DECISIONS = "reactivate, incomplete, close"
+    PAUSED = ("refusal pause", "reactivation used", "ops_not_ready pause")
+
+    def unknown(self, decision):
+        return f"unknown decision {decision!r}; valid: {self.DECISIONS}"
+
+    def call(self, folder, **kwargs):
+        return punk_actions.decide(folder, runtime_dir=VEGAPUNK_DIR, **kwargs)
+
+    def test_an_unknown_decision_is_rejected_at_every_pause_with_every_option(self):
+        reason_file = {"reason": "r", "reason_from_file": True}
+        for state in self.PAUSED:
+            self.prepare(state)
+            for decision in ("bogus", "Close", ""):
+                for given in ({}, {"note": "n"}, {"reason": "r"}, reason_file, {"note": "n", "reason": "r"}):
+                    with self.subTest(state, decision=decision, given=sorted(given)):
+                        self.assert_rejected(self.dir, lambda: self.call(self.dir, decision=decision, **given),
+                                             [self.unknown(decision)])
+
+    def test_an_unknown_decision_with_a_reason_no_longer_ends_the_mission(self):
+        self.prepare("refusal pause")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, decision="bogus", reason="Enough."),
+                             [self.unknown("bogus")])
+        self.assertEqual(self.doc()["state"]["status"], "active")
+
+    def test_an_unknown_decision_reads_no_file(self):
+        def forbidden():
+            raise AssertionError("the file must not be read")
+
+        self.prepare("refusal pause")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, decision="bogus", note=forbidden),
+                             [self.unknown("bogus")])
+        self.assert_rejected(
+            self.dir, lambda: self.call(self.dir, decision="bogus", reason=forbidden, reason_from_file=True),
+            [self.unknown("bogus")])
+
+    def test_the_errors_that_won_before_still_win(self):
+        self.prepare("no mission")
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            self.call(self.dir, decision="bogus")
+        self.assertTrue(caught.exception.errors[0].startswith(f"cannot load mission from {self.dir}"))
+        for state, message in (("active", DecideTests.NOT_PAUSED), ("approval pause", DecideTests.NOT_PAUSED),
+                               ("completed", "mission is already completed"),
+                               ("aborted", "mission is already aborted")):
+            with self.subTest(state):
+                self.prepare(state)
+                self.assert_rejected(self.dir, lambda: self.call(self.dir, decision="bogus", reason="r"), [message])
+
+    def test_each_valid_decision_still_does_what_it_did(self):
+        self.prepare("refusal pause", "reactivate")
+        paused = self.doc()["state"]["phase"]
+        out = self.call(self.dir, decision="reactivate", note="Go on.")
+        self.assertIs(out["ok"], True)
+        doc = self.doc()
+        self.assertEqual((doc["state"]["status"], doc["state"]["phase"]), ("active", paused))
+        note = doc["records"][-1]
+        self.assertEqual((note["author"], note["type"], note["content"], note["refs"]),
+                         ("stella", "note", "Go on.", ["r-002"]))
+        self.assertEqual([(e["type"], e["actor"]) for e in self.events()[-3:]],
+                         [("hitl_resolved", "stella"), ("record_written", "stella"),
+                          ("satellite_activated", "punk-03-edison")])
+        self.assertEqual(self.events()[-3]["payload"], {"decision": "reactivate"})
+
+        self.prepare("refusal pause", "incomplete")
+        self.assertIs(self.call(self.dir, decision="incomplete", reason="Enough.")["ok"], True)
+        doc = self.doc()
+        self.assertEqual((doc["state"]["status"], doc["state"]["phase"]), ("incomplete", "INCOMPLETE"))
+        self.assertEqual([(e["type"], e["actor"], e["payload"]) for e in self.events()[-3:]],
+                         [("hitl_resolved", "stella", {"decision": "incomplete"}),
+                          ("phase_changed", "system", {"from": "IDEATION", "to": "INCOMPLETE"}),
+                          ("mission_incomplete", "system", {"reason": "Enough."})])
+
+        self.prepare("ops_not_ready pause", "close")
+        self.assertIs(self.call(self.dir, decision="close")["ok"], True)
+        doc = self.doc()
+        self.assertEqual((doc["state"]["status"], doc["state"]["phase"]), ("completed", "COMPLETED"))
+        self.assertEqual([(e["type"], e["actor"], e["payload"]) for e in self.events()[-3:]],
+                         [("hitl_resolved", "stella", {"decision": "close"}),
+                          ("phase_changed", "system", {"from": "OPERATIONS", "to": "COMPLETED"}),
+                          ("mission_completed", "system", {})])
+
+        self.prepare("ops_not_ready pause", "ops-incomplete")
+        self.assertIs(self.call(self.dir, decision="incomplete", reason="Not ready.")["ok"], True)
+        self.assertEqual(self.doc()["state"]["status"], "incomplete")
+        self.assertEqual(self.events()[-1]["payload"]["reason"], "Not ready.")
+
+
+class FlagRefsGuardTests(CoreGuardBase):
+    EMPTY = "flag refs must not be empty"
+
+    def call(self, folder, **kwargs):
+        kwargs = {"text": "Suspect.", "refs": [], **kwargs}
+        return punk_actions.record_flag(folder, runtime_dir=VEGAPUNK_DIR, **kwargs)
+
+    def test_a_flag_without_refs_is_rejected_and_writes_nothing(self):
+        for state in ("active", "refusal pause", "approval pause", "ops_not_ready pause"):
+            self.prepare(state)
+            for refs in ([], (), None):
+                with self.subTest(state, refs=refs):
+                    self.assert_rejected(self.dir, lambda: self.call(self.dir, refs=refs), [self.EMPTY])
+
+    def test_the_errors_that_won_before_still_win(self):
+        self.prepare("no mission")
+        with self.assertRaises(punk_actions.EngineError) as caught:
+            self.call(self.dir)
+        self.assertTrue(caught.exception.errors[0].startswith(f"cannot load mission from {self.dir}"))
+        for state in ("completed", "aborted"):
+            self.prepare(state)
+            self.assert_rejected(self.dir, lambda: self.call(self.dir),
+                                 [f"mission is {state}; flags can no longer be recorded"])
+        self.prepare("active")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, text=" "), ["flag text must not be empty"])
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, refs=[], text=lambda: "  "),
+                             ["flag text must not be empty"])
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, refs=["r-099"]), ["ref 'r-099' does not exist"])
+
+    def test_a_flag_with_a_ref_and_a_note_without_refs_still_work(self):
+        self.prepare("active")
+        out = self.call(self.dir, refs=["r-001"])
+        self.assertEqual(out["record_id"], "r-002")
+        flag = self.doc()["records"][-1]
+        self.assertEqual((flag["author"], flag["type"], flag["content"], flag["refs"]),
+                         ("stella", "flag", "Suspect.", ["r-001"]))
+        out = punk_actions.record_note(self.dir, runtime_dir=VEGAPUNK_DIR, text="Just a note.", refs=[])
+        self.assertEqual(out["record_id"], "r-003")
+        note = self.doc()["records"][-1]
+        self.assertEqual((note["type"], note["content"], note["refs"]), ("note", "Just a note.", []))
+
+
+class ReactivatePauseKindGuardTests(CoreGuardBase):
+    UNKNOWN = "unknown pause kind 'weird'; valid: approval, refusal, ops_not_ready"
+
+    def call(self, folder, **kwargs):
+        kwargs = {"decision": "reactivate", "note": "Go on.", **kwargs}
+        return punk_actions.decide(folder, runtime_dir=VEGAPUNK_DIR, **kwargs)
+
+    def tamper(self, kind="weird", **payload):
+        """Append a pause of the given kind to the events, as a hand edit of events.jsonl would."""
+        path = self.dir / "events.jsonl"
+        lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line]
+        last = json.loads(lines[-1])
+        event = {"ts": last["ts"], "mission_id": last["mission_id"], "seq": last["seq"] + 1,
+                 "type": "hitl_requested", "actor": "system", "payload": {"kind": kind, "reason": "r", **payload}}
+        path.write_bytes(("\n".join(lines + [json.dumps(event, separators=(",", ":"))]) + "\n").encode("utf-8"))
+
+    def test_reactivating_at_an_unknown_pause_kind_is_rejected_and_writes_nothing(self):
+        for payload in ({}, {"record_id": "r-001"}):
+            with self.subTest(payload):
+                self.prepare("active", f"weird-{len(payload)}")
+                self.tamper(**payload)
+                self.assert_rejected(self.dir, lambda: self.call(self.dir), [self.UNKNOWN])
+
+    def test_the_message_names_the_kind_received(self):
+        self.prepare("active")
+        self.tamper("Refusal")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir),
+                             ["unknown pause kind 'Refusal'; valid: approval, refusal, ops_not_ready"])
+
+    def test_the_errors_that_won_before_still_win(self):
+        self.prepare("active")
+        self.tamper()
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, note=" "), [DecideTests.EMPTY_NOTE])
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, note=None), [DecideTests.EMPTY_NOTE])
+        self.assert_rejected(self.dir, lambda: self.call(self.dir, decision="close", note="n"),
+                             [DecideTests.NOTE_ONLY])
+
+    def test_the_known_pause_kinds_answer_as_before(self):
+        self.prepare("approval pause")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir), [DecideTests.NOT_PAUSED])
+        self.prepare("ops_not_ready pause")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir), [DecideTests.REACTIVATE_AT_OPS])
+        self.prepare("reactivation used")
+        self.assert_rejected(self.dir, lambda: self.call(self.dir), [DecideTests.USED])
+        self.prepare("refusal pause")
+        self.assertIs(self.call(self.dir)["ok"], True)
+        self.assertEqual(self.doc()["records"][-1]["content"], "Go on.")
+
+
 if __name__ == "__main__":
     unittest.main()

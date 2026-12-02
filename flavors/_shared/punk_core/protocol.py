@@ -44,6 +44,9 @@ PHASE_PRODUCES = {
     "EXECUTION": "artifact",
     "OPERATIONS": "ops_log",
 }
+# What stella may be asked to decide on (the kind of a hitl_requested event) and what `decide` takes.
+PAUSE_KINDS = ("approval", "refusal", "ops_not_ready")
+DECISIONS = ("reactivate", "incomplete", "close")
 TERMINAL = {"COMPLETED", "INCOMPLETE", "FAILED", "ABORTED"}
 # State status of the terminal phases reached through Mission.terminate().
 TERMINATED_STATUS = {"INCOMPLETE": "incomplete", "FAILED": "failed", "ABORTED": "aborted"}
