@@ -381,6 +381,7 @@ class LifecycleTests(Base):
                 self.append(draft("punk-01-shaka", "verdict", verdict="APPROVED"))
                 code, out = self.run_cli("approve")
                 self.assertEqual(code, 0, out)
+                self.assertIs(out["ok"], True)
                 self.assertEqual(list(out), ["ok", "next"])
                 self.assertEqual(list(out["next"]), next_keys)
 
@@ -388,6 +389,7 @@ class LifecycleTests(Base):
         self.init("light")
         code, out = self.run_cli("fail", "--reason", "Boom")
         self.assertEqual(code, 0, out)
+        self.assertIs(out["ok"], True)
         self.assertEqual(list(out), ["ok", "next"])
         self.assertEqual(list(out["next"]), ["phase", "actor", "action"])
 
@@ -837,10 +839,14 @@ class ViewsApiTests(Base):
         with self.subTest("mission_status"):
             code, out = self.run_cli("status")
             self.assertEqual(code, 0, out)
+            self.assertIs(out["ok"], True)
+            self.assertIs(punk_views.mission_status(self.dir, **where)["ok"], True)
             self.assertEqual(punk_views.mission_status(self.dir, **where), out)
         with self.subTest("show_records"):
             code, out = self.run_cli("show", "r-003", "r-001")
             self.assertEqual(code, 0, out)
+            self.assertIs(out["ok"], True)
+            self.assertIs(punk_views.show_records(self.dir, ids=["r-003", "r-001"], **where)["ok"], True)
             self.assertEqual(punk_views.show_records(self.dir, ids=["r-003", "r-001"], **where), out)
         with self.subTest("render_sources"):
             self.assertEqual(punk_views.render_sources(self.dir, **where), self.run_text("sources"))
@@ -863,6 +869,8 @@ class ViewsApiTests(Base):
             code, out = self.run_cli("report")
             self.assertEqual(code, 0, out)
             direct = punk_views.write_report(copy, **where)
+            self.assertIs(out["ok"], True)
+            self.assertIs(direct["ok"], True)
             # Only the folder differs between the two missions.
             self.assertEqual(direct, {**out, "path": str(copy / "deliverable.md")})
             self.assertEqual(list(direct), list(out))
@@ -902,6 +910,8 @@ class ActionsApiTests(Base):
         code, out = self.run_cli(*args)
         self.assertEqual(code, 0, out)
         direct = call(by_api)
+        self.assertIs(out["ok"], True)
+        self.assertIs(direct["ok"], True)
         expected = self.comparable_response(out, by_cli)
         actual = self.comparable_response(direct, by_api)
         self.assertEqual(actual, expected)
@@ -1106,6 +1116,7 @@ class ContextFileTests(Base):
         code, plain = self.run_cli("context", "--include", "r-001")
         code, out = self.run_cli("context", "--include", "r-001", "--write")
         self.assertEqual(code, 0, out)
+        self.assertIs(out["ok"], True)
         self.assertEqual(set(out), {"ok", "context_file", "context_sha256"})
         path = Path(out["context_file"])
         self.assertEqual(path, (self.dir / "contexts" / "02-punk-03-edison-include.json").resolve())
@@ -1289,6 +1300,7 @@ class ReportTests(Base):
         self.run_cli("abort", "--reason", "x")
         code, out = self.run_cli("report")
         self.assertEqual(code, 0, out)
+        self.assertIs(out["ok"], True)
         self.assertEqual(list(out), ["ok", "path", "status", "reason", "iteration", "record_ids", "passed_hitl"])
 
 
@@ -3326,6 +3338,21 @@ class IsolatedCopyTests(Base):
                 out = json.loads(proc.stdout)
                 self.assertEqual(len(out["errors"]), 1, out)
                 self.assertTrue(out["errors"][0].startswith("cannot load mission from "), out)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "-P and PYTHONSAFEPATH need Python 3.11+")
+    def test_the_script_folder_beats_a_foreign_punk_core_on_pythonpath(self):
+        self.init("light")
+        foreign = Path(self._tmp.name).resolve() / "foreign"
+        (foreign / "punk_core").mkdir(parents=True)
+        (foreign / "punk_core" / "__init__.py").write_text("raise SystemExit('FOREIGN punk_core imported')\n",
+                                                           encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        env["PYTHONPATH"] = str(foreign)
+        cmd = [sys.executable, "-P", str(self.copy / "punk_records.py"), "status", "--mission-dir", str(self.dir)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("FOREIGN", proc.stdout + proc.stderr)
+        self.assertIs(json.loads(proc.stdout)["ok"], True)
 
 
 class DraftSourceTests(Base):
@@ -5437,6 +5464,8 @@ class InitApiTests(Base):
         code, out, proc = self.init_cli(*cli, "--mission-id", mission_id, "--mission-dir", str(self.by_cli))
         self.assertEqual(code, 0, out)
         direct = self.call(self.by_api, mission_id=mission_id, **api)
+        self.assertIs(out["ok"], True)
+        self.assertIs(direct["ok"], True)
         expected, actual = self.comparable_response(out, self.by_cli), self.comparable_response(direct, self.by_api)
         self.assertEqual(actual, expected)
         self.assertEqual((list(actual), list(actual["next"])), (list(expected), list(expected["next"])))
