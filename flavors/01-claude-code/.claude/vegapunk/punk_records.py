@@ -34,7 +34,6 @@ from punk_core.storage import (
     dump_json,
     atomic_write_all,
 )
-from punk_core.storage import load_runtime_files as _load_runtime_files
 from punk_core.drafts import (
     validate_drafts,
 )
@@ -43,10 +42,6 @@ from punk_core.context import (
     runtime_rules,
     build_context,
 )
-from punk_core.mission import (
-    Mission,
-)
-from punk_core.mission import load_mission as _load_mission
 from punk_core.views import (
     mission_status,
     show_records,
@@ -78,18 +73,6 @@ def emit(obj: dict, code: int = 0) -> int:
 
 def fail(errors) -> int:
     return emit({"ok": False, "errors": [errors] if isinstance(errors, str) else list(errors)}, 1)
-
-
-def load_runtime_files() -> tuple[dict, dict, dict]:
-    return _load_runtime_files(HERE)  # HERE is read at call time
-
-
-# --------------------------------------------------------------------------
-# Mission state
-# --------------------------------------------------------------------------
-
-def load_mission(directory: Path) -> tuple[Mission, dict, dict]:
-    return _load_mission(directory, HERE)  # HERE is read at call time
 
 
 # --------------------------------------------------------------------------

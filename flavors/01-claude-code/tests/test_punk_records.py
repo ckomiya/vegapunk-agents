@@ -27,6 +27,7 @@ try:
     import punk_records
     from punk_core import views as punk_views
     from punk_core import actions as punk_actions
+    from punk_core import mission as punk_mission
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
 
@@ -1097,7 +1098,7 @@ class ContextFileTests(Base):
         finally:
             sys.path.remove(str(VEGAPUNK_DIR))
         self.init("light")
-        m, _, _ = punk_records.load_mission(self.dir)
+        m, _, _ = punk_mission.load_mission(self.dir, punk_records.HERE)
         before = self.contexts()[0].read_bytes()
         ctx = punk_records.build_context(m, "punk-03-edison", False, [])
         p1, _ = punk_records.write_context_file(m, "punk-03-edison", ctx)
@@ -3440,7 +3441,7 @@ class ContextFileFailureTests(Base):
     def setUp(self):
         super().setUp()
         self.init("light")
-        self.mission = punk_records.load_mission(self.dir)[0]
+        self.mission = punk_mission.load_mission(self.dir, punk_records.HERE)[0]
         self.folder = self.dir / "contexts"
         self.first = self.folder / "01-punk-03-edison.json"
         self.first_bytes = self.first.read_bytes()

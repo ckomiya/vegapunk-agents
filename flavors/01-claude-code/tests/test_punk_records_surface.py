@@ -15,14 +15,14 @@ VEGAPUNK_DIR = Path(__file__).resolve().parent.parent / ".claude" / "vegapunk"
 sys.path.insert(0, str(VEGAPUNK_DIR))
 try:
     import punk_records
+    from punk_core.mission import load_mission
+    from punk_core.storage import load_runtime_files
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
 
 CALLABLES = (
     "main",
     "build_parser",
-    "load_mission",
-    "load_runtime_files",
     "atomic_write_all",
     "write_context_file",
     "build_context",
@@ -49,14 +49,14 @@ class SurfaceTests(unittest.TestCase):
                 self.assertTrue(callable(getattr(punk_records, name)))
         self.assertTrue(issubclass(punk_records.EngineError, Exception))
 
-    def test_load_mission_takes_one_argument(self):
+    def test_core_loaders_read_the_adapter_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             _run(["init", "--mission-dir", tmp + "/m", "--goal", "g", "--mode", "light"])
-            mission, records_schema, event_schema = punk_records.load_mission(Path(tmp) / "m")
+            mission, records_schema, event_schema = load_mission(Path(tmp) / "m", punk_records.HERE)
             self.assertEqual(mission.doc["mission"]["goal"], "g")
             self.assertIsInstance(records_schema, dict)
             self.assertIsInstance(event_schema, dict)
-        records, events, roles = punk_records.load_runtime_files()
+        records, events, roles = load_runtime_files(punk_records.HERE)
         self.assertTrue(all(isinstance(x, dict) for x in (records, events, roles)))
 
 
@@ -65,7 +65,7 @@ class GetContextIncludeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "m"
             _run(["init", "--mission-dir", str(directory), "--goal", "g", "--mode", "light"])
-            mission, _, _ = punk_records.load_mission(directory)
+            mission, _, _ = load_mission(directory, punk_records.HERE)
             satellite = mission.actor_for(mission.phase)
             record_id = mission.doc["records"][0]["id"]
 
