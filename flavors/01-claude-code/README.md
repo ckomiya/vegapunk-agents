@@ -267,6 +267,8 @@ A model that breaks the draft contract fails visibly: `punk_records.py` rejects 
 
 The copy in `.claude/vegapunk/punk_core/` is **generated**: never edit it by hand. At run time the flavor reads neither `core/` nor `_shared/`, only its own copy, which is what lets you copy `.claude/` into another project.
 
+For how this structure was reached and verified, see [the refactoring report](../../docs/refactoring-a3.md).
+
 ## Development
 
 - The generator builds the subagents, `roles.json`, the schema copies, `SKILL.md` and the `punk_core` copy from `core/`, `templates/` and `flavors/_shared/punk_core/`. `--check` fails if anything drifts (CI: `validate-flavor-01.yml`, step "Check generated agents are up to date", also triggered by changes in `core/` and `flavors/_shared/`). Never edit generated files by hand. To change `punk_core`, edit `flavors/_shared/punk_core/`, run `python flavors/01-claude-code/tools/generate_agents.py` and then `--check`.
