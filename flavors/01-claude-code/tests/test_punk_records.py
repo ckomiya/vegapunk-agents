@@ -1004,11 +1004,13 @@ class ActionsApiTests(Base):
             for name, args, kwargs in cases:
                 with self.subTest(name, pause=pause):
                     self.dir = mission
-                    self.assert_same_effect(
-                        ("abort", *args),
-                        lambda folder: punk_actions.abort_mission(folder, **kwargs, **where))
-                    for side in ("cli", "api"):
-                        shutil.rmtree(Path(self._tmp.name) / f"abort-{side}")
+                    try:
+                        self.assert_same_effect(
+                            ("abort", *args),
+                            lambda folder: punk_actions.abort_mission(folder, **kwargs, **where))
+                    finally:
+                        for side in ("cli", "api"):
+                            shutil.rmtree(Path(self._tmp.name) / f"abort-{side}", ignore_errors=True)
 
     def test_direct_abort_rejects_a_blank_reason_like_the_cli(self):
         self.init("light")
@@ -1122,6 +1124,53 @@ class ContextFileTests(Base):
         self.assertEqual(path, (self.dir / "contexts" / "02-punk-03-edison-include.json").resolve())
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), out["context_sha256"])
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), plain)
+
+    def test_direct_get_context_write_writes_the_include_file(self):
+        self.init("light")
+        where = {"runtime_dir": VEGAPUNK_DIR}
+        twin = Path(self._tmp.name).resolve() / "twin"
+        shutil.copytree(self.dir, twin)
+        before = self.snapshot()
+
+        # Without write (explicit or by default) the context is returned and nothing is written.
+        plain = punk_views.get_context(self.dir, include=["r-001"], write=False, **where)
+        self.assertEqual(punk_views.get_context(self.dir, include=["r-001"], **where), plain)
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn("context_file", plain)
+        self.assertEqual(plain["satellite"], "punk-03-edison")
+        self.assertEqual(plain["state"], {"phase": "IDEATION", "iteration": 0, "research_round": 0})
+        self.assertEqual([r["id"] for r in plain["records"]], ["r-001"])
+        self.assertEqual(plain["selection"],
+                         {"mode": "selective", "records_passed": 1, "records_readable": 1, "content_chars": 71})
+
+        # With write the response only names the file; it is the second one, with the include suffix.
+        resp = punk_views.get_context(self.dir, include=["r-001"], write=True, **where)
+        self.assertIs(resp["ok"], True)
+        self.assertEqual(list(resp), ["ok", "context_file", "context_sha256"])
+        path = Path(resp["context_file"])
+        self.assertTrue(path.is_absolute())
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.parent, (self.dir / "contexts").resolve())
+        self.assertEqual(path.name, "02-punk-03-edison-include.json")
+        self.assertEqual(path, (self.dir / "contexts" / "02-punk-03-edison-include.json").resolve())
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), resp["context_sha256"])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), plain)
+        self.assertEqual(set(self.snapshot()) - set(before), {"contexts/02-punk-03-edison-include.json"})
+        self.assertEqual({k: v for k, v in self.snapshot().items() if k in before}, before)
+
+        # The file is the one the CLI writes on a twin mission, once the time stamps are replaced.
+        self.dir = twin
+        code, out = self.run_cli("context", "--include", "r-001", "--write")
+        self.assertEqual(code, 0, out)
+        self.assertIs(out["ok"], True)
+        cli_path = Path(out["context_file"])
+        self.assertEqual(cli_path, (twin / "contexts" / "02-punk-03-edison-include.json").resolve())
+        stamp = r'("(?:ts|created_at|updated_at)": ?)"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"'
+
+        def normalized(p):
+            return re.sub(stamp, r'\1"<TS>"', p.read_text(encoding="utf-8"))
+
+        self.assertEqual(normalized(path), normalized(cli_path))
 
     def test_write_flag_never_overwrites(self):
         self.init("light")
@@ -4018,10 +4067,12 @@ class DecideApiTests(OpsBase):
                 args, kwargs = options[decision]
                 with self.subTest(state, decision=decision, args=args):
                     self.dir = mission
-                    self.assert_same_effect(("decide", "--decision", decision, *args),
-                                            lambda folder: self.call(folder, decision=decision, **kwargs))
-                    for side in ("cli", "api"):
-                        shutil.rmtree(Path(self._tmp.name) / f"decide-{side}")
+                    try:
+                        self.assert_same_effect(("decide", "--decision", decision, *args),
+                                                lambda folder: self.call(folder, decision=decision, **kwargs))
+                    finally:
+                        for side in ("cli", "api"):
+                            shutil.rmtree(Path(self._tmp.name) / f"decide-{side}", ignore_errors=True)
 
     def test_direct_decide_rejects_like_the_cli(self):
         blank = self.text_file(b" \n", "blank.txt")
@@ -4711,9 +4762,11 @@ class AppendApiTests(OpsBase):
         path = self.text_file(text.encode("utf-8"), "drafts.json")
         for source in (text, lambda: text):
             self.dir = mission
-            self.assert_same_effect(("append", "--draft-file", path), lambda folder: self.call(folder, source))
-            for side in ("cli", "api"):
-                shutil.rmtree(Path(self._tmp.name).resolve() / f"append-{side}")
+            try:
+                self.assert_same_effect(("append", "--draft-file", path), lambda folder: self.call(folder, source))
+            finally:
+                for side in ("cli", "api"):
+                    shutil.rmtree(Path(self._tmp.name).resolve() / f"append-{side}", ignore_errors=True)
         self.dir = mission
 
     def test_direct_append_equals_the_cli(self):
