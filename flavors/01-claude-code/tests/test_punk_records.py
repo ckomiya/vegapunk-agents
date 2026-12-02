@@ -5989,5 +5989,139 @@ class ReactivatePauseKindGuardTests(CoreGuardBase):
         self.assertEqual(self.doc()["records"][-1]["content"], "Go on.")
 
 
+class MissionIdGuardTests(CoreGuardBase):
+    """--mission-id must be one folder name under .vegapunk/missions, the same rule init applies to an id."""
+
+    PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    MISSION_ID = "mission-20261127-130136"
+    # None: no mission can be put there (the empty id) or is safe to put there ("C:x" is relative to a drive).
+    BAD = ("", "..", "../x", "a/b", "a\\b", None, "C:x")
+    COMMANDS = {
+        "append": (("--draft-file", "-"), "[]"),
+        "note": (("--text", "t"), None),
+        "flag": (("--text", "t", "--refs", "r-001"), None),
+        "approve": ((), None),
+        "decide": (("--decision", "close"), None),
+        "abort": (("--reason", "x"), None),
+        "fail": (("--reason", "x"), None),
+        "status": ((), None),
+        "show": (("r-001",), None),
+        "report": ((), None),
+        "timeline": ((), None),
+        "sources": ((), None),
+        "context": ((), None),
+    }
+
+    def message(self, mission_id):
+        return f"invalid --mission-id {mission_id!r}: expected a single folder name matching {self.PATTERN}"
+
+    def cli(self, cwd, *args, stdin=None):
+        proc = subprocess.run([sys.executable, "-B", str(SCRIPT), *args], cwd=cwd, input=stdin,
+                              capture_output=True, text=True, encoding="utf-8")
+        try:
+            return proc.returncode, json.loads(proc.stdout)
+        except ValueError:
+            self.fail(f"stdout is not JSON: {proc.stdout!r} / stderr: {proc.stderr!r}")
+
+    def bad_ids(self):
+        absolute = str(Path(self._tmp.name) / "abs")
+        return [mid if mid is not None else absolute for mid in self.BAD]
+
+    def test_resolve_dir_rejects_what_is_not_a_single_folder_name(self):
+        import argparse
+
+        for mission_id in ("", "..", ".", "../x", "a/b", "a\\b", "C:x", "C:\\x", "/x", str(Path(self._tmp.name) / "abs"),
+                           ".hidden", "-x", "a b", "a\nb"):
+            with self.subTest(mission_id):
+                with self.assertRaises(punk_actions.EngineError) as caught:
+                    punk_records.resolve_dir(argparse.Namespace(mission_dir=None, mission_id=mission_id))
+                self.assertEqual(caught.exception.errors, [self.message(mission_id)])
+
+    def test_resolve_dir_accepts_the_ids_init_accepts(self):
+        import argparse
+
+        for mission_id in (self.MISSION_ID, "m1", "M-1", "m_1.0-x", "0", "a..b"):
+            with self.subTest(mission_id):
+                self.assertEqual(punk_records.resolve_dir(argparse.Namespace(mission_dir=None, mission_id=mission_id)),
+                                 Path(".vegapunk") / "missions" / mission_id)
+        with self.assertRaises(punk_actions.EngineError) as caught:  # no id at all: the old message
+            punk_records.resolve_dir(argparse.Namespace(mission_dir=None, mission_id=None))
+        self.assertEqual(caught.exception.errors, ["pass --mission-dir or --mission-id"])
+
+    def test_resolve_dir_ignores_the_id_when_a_folder_is_given(self):
+        import argparse
+
+        self.assertEqual(punk_records.resolve_dir(argparse.Namespace(mission_dir="some/dir", mission_id="..")),
+                         Path("some/dir"))
+
+    def test_every_command_rejects_a_bad_id_before_touching_anything(self):
+        cwd = Path(self._tmp.name)
+        self.assertEqual(self.cli(cwd, "init", "--mission-id", self.MISSION_ID, "--goal", "g", "--mode", "light")[0], 0)
+        before = self.tree(cwd)
+        for command, (args, stdin) in self.COMMANDS.items():
+            for mission_id in ("..", "a/b"):
+                with self.subTest(command, mission_id=mission_id):
+                    code, out = self.cli(cwd, command, *args, "--mission-id", mission_id, stdin=stdin)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(out, {"ok": False, "errors": [self.message(mission_id)]})
+        self.assertEqual(self.tree(cwd), before)
+
+    def test_a_bad_id_never_reaches_a_mission_outside_the_missions_folder(self):
+        """In HEAD each of these ids made `note` write into a mission found through the path."""
+        cwd = Path(self._tmp.name)
+        for number, (given, mission_id) in enumerate(zip(self.BAD, self.bad_ids())):
+            with self.subTest(mission_id):
+                where = cwd / f"case-{number}"
+                where.mkdir()
+                target = None  # where the old code looked for the mission
+                if given is None:  # the absolute path
+                    target = Path(mission_id)
+                elif given not in ("", "C:x"):  # nothing can be planted for these two
+                    target = where / ".vegapunk" / "missions" / mission_id
+                if target is not None:
+                    code, out = self.cli(where, "init", "--mission-dir", str(target), "--mission-id", "planted",
+                                         "--goal", "g", "--mode", "light")
+                    self.assertEqual(code, 0, out)
+                before = {t: self.tree(t) for t in (target, where) if t is not None}
+                code, out = self.cli(where, "note", "--text", "hello", "--mission-id", mission_id)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out, {"ok": False, "errors": [self.message(mission_id)]})
+                self.assertEqual({t: self.tree(t) for t in before}, before)
+
+    def test_a_valid_id_works_as_before(self):
+        cwd = Path(self._tmp.name)
+        code, out = self.cli(cwd, "init", "--mission-id", self.MISSION_ID, "--goal", "g", "--mode", "light")
+        self.assertEqual((code, out["ok"], out["mission_id"]), (0, True, self.MISSION_ID))
+        self.assertTrue((cwd / ".vegapunk" / "missions" / self.MISSION_ID / "punk-records.json").is_file())
+        code, out = self.cli(cwd, "status", "--mission-id", self.MISSION_ID)
+        self.assertEqual((code, out["ok"], out["mission_id"], out["phase"], out["status"]),
+                         (0, True, self.MISSION_ID, "IDEATION", "active"))
+        code, out = self.cli(cwd, "note", "--text", "hello", "--mission-id", self.MISSION_ID)
+        self.assertEqual((code, out["ok"], out["record_id"]), (0, True, "r-002"))
+
+    def test_a_valid_id_without_a_mission_gives_the_usual_error(self):
+        cwd = Path(self._tmp.name)
+        code, out = self.cli(cwd, "status", "--mission-id", "nope")
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertTrue(out["errors"][0].startswith("cannot load mission from "), out)
+        self.assertIn("nope", out["errors"][0])
+        self.assertFalse((cwd / ".vegapunk").exists())
+
+    def test_the_rule_is_the_one_init_applies(self):
+        """An id init refuses is refused by every other command, and the other way round for these ids."""
+        cwd = Path(self._tmp.name)
+        for number, mission_id in enumerate(("m1", "a..b", "m_1.0-x", "..", "a/b", ".x", "a b", "-")):
+            with self.subTest(mission_id):
+                where = cwd / f"c{number}"
+                where.mkdir()
+                init_code, _ = self.cli(where, "init", "--mission-id", mission_id, "--goal", "g", "--mode", "light")
+                code, out = self.cli(where, "status", "--mission-id", mission_id)
+                if init_code == 0:
+                    self.assertEqual((code, out["ok"]), (0, True))
+                else:
+                    self.assertEqual((code, out["ok"]), (1, False))
+
+
 if __name__ == "__main__":
     unittest.main()

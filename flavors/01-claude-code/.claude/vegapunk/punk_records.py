@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +34,7 @@ from punk_core.protocol import (
 from punk_core.storage import (
     dump_json,
     atomic_write_all,
+    load_runtime_files,
 )
 from punk_core.drafts import (
     validate_drafts,
@@ -79,10 +81,18 @@ def fail(errors) -> int:
 # Commands
 # --------------------------------------------------------------------------
 
+def check_mission_id(mission_id: str) -> None:
+    """Apply the rule init applies to a mission id (the schema's id pattern): a single folder name."""
+    pattern = load_runtime_files(HERE)[0]["$defs"]["id"]["pattern"]
+    if not re.search(pattern, mission_id):
+        raise EngineError(f"invalid --mission-id {mission_id!r}: expected a single folder name matching {pattern}")
+
+
 def resolve_dir(args) -> Path:
     if args.mission_dir:
         return Path(args.mission_dir)
-    if args.mission_id:
+    if args.mission_id is not None:
+        check_mission_id(args.mission_id)
         return Path(".vegapunk") / "missions" / args.mission_id
     raise EngineError("pass --mission-dir or --mission-id")
 
