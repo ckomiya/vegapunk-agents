@@ -41,11 +41,15 @@ from punk_core.storage import (
 from punk_core.drafts import (
     validate_drafts,
 )
+from punk_core.citations import check_citations
 from punk_core.context import (
+    ATLAS,
     write_context_file,
     runtime_rules,
     build_context,
+    readable_types,
 )
+from punk_core.mission import load_mission
 from punk_core.views import (
     mission_status,
     show_records,
@@ -195,6 +199,24 @@ def cmd_sources(args) -> str:
     return render_sources(resolve_dir(args), runtime_dir=HERE)
 
 
+def read_text_file(source: str) -> str:
+    try:
+        return Path(source).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise EngineError(f"cannot read {source}: {exc}") from None
+
+
+def cmd_check_citations(args) -> dict:
+    """Read-only: check that the deliverables cite sources a reader can open (rules R2, R3, R7, R8)."""
+    if not args.file:
+        raise EngineError("pass at least one --file")
+    m, _, _ = load_mission(resolve_dir(args), HERE)
+    texts = {source: read_text_file(source) for source in args.file}
+    return check_citations(
+        m.doc["records"], texts, readable_types(m, ATLAS), include_content_urls=args.include_content_urls
+    )
+
+
 def cmd_context(args) -> dict:
     return get_context(
         resolve_dir(args), runtime_dir=HERE, full=args.full, include=args.include, write=args.write
@@ -297,6 +319,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("sources", parents=[common], help="print the provenance and sources of every finding as Markdown (read-only)")
     p.set_defaults(func=cmd_sources)
 
+    p = sub.add_parser("check-citations", parents=[common],
+                       help="check that deliverable files cite sources a reader can open; exit 1 if a rule fails (read-only)")
+    p.add_argument("--file", action="append", metavar="PATH",
+                   help="a deliverable file (repeat it for each file; all are checked as one set)")
+    p.add_argument("--include-content-urls", action="store_true",
+                   help="also count the URLs written in the findings' content as their sources (for 0.1.0 missions)")
+    p.set_defaults(func=cmd_check_citations)
+
     p = sub.add_parser("report", parents=[common], help="write deliverable.md for a finished mission or a refusal or ops_not_ready pause")
     p.set_defaults(func=cmd_report)
     return ap
@@ -320,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(result, str):  # Markdown output (timeline, sources)
             sys.stdout.write(result)
             return 0
-        return emit(result)
+        return emit(result, 0 if result.get("ok", True) else 1)
     except EngineError as exc:
         return fail(exc.errors)
     except Exception as exc:  # never leave a traceback on stdout consumers

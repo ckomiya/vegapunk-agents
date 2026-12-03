@@ -11,12 +11,21 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from punk_core.citations import locator_url
 from punk_core.protocol import EngineError
 from punk_core.storage import dump_json
 from punk_core.drafts import flag_resolvers
 
 if TYPE_CHECKING:
     from punk_core.mission import Mission
+
+
+ATLAS = "punk-05-atlas"
+
+
+def readable_types(m: Mission, satellite: str) -> set[str]:
+    """The record types a satellite may read (the single source for context selection and checks)."""
+    return set(m.roles[satellite]["reads"])
 
 
 def select_context(m: Mission, satellite: str, full: bool, include: list[str]) -> tuple[list[dict], int]:
@@ -26,7 +35,7 @@ def select_context(m: Mission, satellite: str, full: bool, include: list[str]) -
     """
     records = m.doc["records"]
     by_id = {r["id"]: r for r in records}
-    reads = set(m.roles[satellite]["reads"])
+    reads = readable_types(m, satellite)
     readable = {r["id"] for r in records if r["type"] in reads}
 
     errors = []
@@ -93,6 +102,12 @@ NOT_PASSED_RULE = (
     "do not cite them in `refs`; if you need one, ask for it in a `note`."
 )
 
+SOURCES_RULE = (
+    "`sources` lists the external sources behind the findings you were given, each with an id (S1…), "
+    "its URL and how it was read (opened or snippet). When the mission's constraints require citing sources, "
+    "cite them in the deliverables with their URL; a record id is not a source a reader can open."
+)
+
 _APPLY_HEADING = re.compile(r"^ {0,3}#{1,6}\s+Apply at execution\s*:?\s*$", re.IGNORECASE)
 _ANY_HEADING = re.compile(r"^ {0,3}#{1,6}\s")
 _POINT = re.compile(r"^(?:\d+[.)]|[-*])\s+(\S.*)$")
@@ -127,7 +142,7 @@ def verdict_points(content: str) -> list[str]:
 
 def not_passed_index(m: Mission, satellite: str, passed: list[dict]) -> list[dict]:
     """Metadata (never content) of the records the satellite may read that are not in `passed`."""
-    reads = set(m.roles[satellite]["reads"])
+    reads = readable_types(m, satellite)
     given = {r["id"] for r in passed}
     return [
         {
@@ -143,14 +158,39 @@ def not_passed_index(m: Mission, satellite: str, passed: list[dict]) -> list[dic
     ]
 
 
-def runtime_rules(m: Mission) -> list[str]:
-    """The Runtime limits lines every satellite receives inside its context."""
+def sources_index(passed: list[dict]) -> list[dict]:
+    """The external sources (URLs only) behind the findings in `passed`, deduplicated, numbered S1.. by first appearance."""
+    found: dict[str, dict] = {}
+    for r in passed:
+        if r["type"] != "finding":
+            continue
+        for source in r.get("sources") or []:
+            norm = locator_url(source.get("locator"))
+            if norm is None:
+                continue
+            entry = found.get(norm)
+            if entry is None:
+                found[norm] = {
+                    "id": f"S{len(found) + 1}", "url": source["locator"], "access": source.get("access"),
+                    "records": [r["id"]],
+                }
+                continue
+            if source.get("access") == "opened":
+                entry["access"] = "opened"
+            if r["id"] not in entry["records"]:
+                entry["records"].append(r["id"])
+    return list(found.values())
+
+
+def runtime_rules(m: Mission, satellite: str | None = None) -> list[str]:
+    """The Runtime limits lines a satellite receives inside its context (the same for all but one rule)."""
     return [
         f"Keep the content of each draft under about {m.draft_words} words.",
         f"punk-04-pythagoras only: use at most {m.search_limit} web searches.",
         "Your final response is only the JSON array of record drafts; before it, use your tools whenever your task needs them.",
         "Output must be valid JSON: escape backslashes and double quotes inside strings.",
         NOT_PASSED_RULE,
+        *([SOURCES_RULE] if satellite == ATLAS else []),
     ]
 
 
@@ -169,11 +209,13 @@ def build_context(m: Mission, satellite: str, full: bool, include: list[str]) ->
         "runtime_limits": {
             "web_searches": m.search_limit,
             "draft_words": m.draft_words,
-            "rules": runtime_rules(m),
+            "rules": runtime_rules(m, satellite),
         },
         "records": passed,
         "records_not_passed": not_passed_index(m, satellite, passed),
     }
+    if satellite == ATLAS:
+        context["sources"] = sources_index(passed)
     if satellite == "punk-06-york":
         verdict = m.last_record("verdict")
         points = verdict_points(verdict["content"]) if verdict else []

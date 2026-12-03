@@ -15,12 +15,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 VEGAPUNK_DIR = Path(__file__).resolve().parent.parent / ".claude" / "vegapunk"
 sys.path.insert(0, str(VEGAPUNK_DIR))
 try:
     import punk_records
-    from punk_core.context import build_context, verdict_points, write_context_file
+    from punk_core.context import build_context, sources_index, verdict_points, write_context_file
     from punk_core.mission import load_mission
     from punk_core.storage import dump_json
 finally:
@@ -34,6 +35,12 @@ NOT_PASSED_RULE = (
     "`records_not_passed` lists records you may read that were not passed to you "
     "(id, author, type, iteration, phase, number of refs). They exist, but you were not given them: "
     "do not cite them in `refs`; if you need one, ask for it in a `note`."
+)
+ATLAS_KEYS = TOP_KEYS + ["sources"]
+SOURCES_RULE = (
+    "`sources` lists the external sources behind the findings you were given, each with an id (S1…), "
+    "its URL and how it was read (opened or snippet). When the mission's constraints require citing sources, "
+    "cite them in the deliverables with their URL; a record id is not a source a reader can open."
 )
 R008 = {"id": "r-008", "author": "punk-04-pythagoras", "type": "note", "iteration": 0, "phase": "RESEARCH", "refs": 1}
 VERDICT_PREFIX = (
@@ -527,7 +534,8 @@ class ShapeAndDeterminism(Fixture):
     def test_key_order(self):
         m = self.p12_york()
         for satellite in SATELLITES:
-            expected = TOP_KEYS + (["apply_at_execution"] if satellite == "punk-06-york" else []) + ["selection"]
+            extra = {"punk-05-atlas": ["sources"], "punk-06-york": ["apply_at_execution"]}.get(satellite, [])
+            expected = TOP_KEYS + extra + ["selection"]
             self.assertEqual(list(build_context(m, satellite, False, [])), expected, satellite)
 
     def test_selection_is_unchanged(self):
@@ -537,13 +545,17 @@ class ShapeAndDeterminism(Fixture):
                                             "content_chars": chars})
         self.assertEqual(list(ctx["selection"]), ["mode", "records_passed", "records_readable", "content_chars"])
 
-    def test_the_runtime_rule_is_the_last_rule_for_all_six_satellites(self):
+    def test_the_not_passed_rule_is_the_last_rule_for_five_satellites_and_before_the_sources_rule_for_atlas(self):
         m = self.p12_york()
         for satellite in SATELLITES:
             rules = build_context(m, satellite, False, [])["runtime_limits"]["rules"]
-            self.assertEqual(len(rules), 5, satellite)
-            self.assertEqual(rules[-1], NOT_PASSED_RULE, satellite)
             self.assertEqual(rules.count(NOT_PASSED_RULE), 1)
+            if satellite == "punk-05-atlas":
+                self.assertEqual(rules[-2:], [NOT_PASSED_RULE, SOURCES_RULE])
+                self.assertEqual(len(rules), 6)
+            else:
+                self.assertEqual(len(rules), 5, satellite)
+                self.assertEqual(rules[-1], NOT_PASSED_RULE, satellite)
         self.assertEqual(punk_records.runtime_rules(m)[-1], NOT_PASSED_RULE)
 
     def test_two_calls_give_identical_bytes_and_the_hash_matches_the_file(self):
@@ -565,6 +577,184 @@ class ShapeAndDeterminism(Fixture):
         self.assertEqual(printed, build_context(m, "punk-06-york", False, []))
         self.assertEqual(printed["records_not_passed"], [R008])
         self.assertEqual(len(printed["apply_at_execution"]["points"]), 5)
+
+
+A = "https://a.example/x"
+B = "https://b.example/y"
+C = "https://c.example/z"
+
+
+def src(*pairs):
+    return [{"locator": loc, "access": access} for loc, access in pairs]
+
+
+class SourcesIndex(Fixture):
+    """`sources`: the URLs behind the findings of an Atlas context, deduplicated and numbered S1.. (Atlas only)."""
+
+    def atlas(self, by_id=None, rows=None, **kwargs):
+        self.dir = self.dir.parent / f"atlas-{len(list(self.dir.parent.iterdir()))}"  # a new mission folder each time
+        m = self.mission(rows or P12_ROWS[:23], "EXECUTION", 2, **kwargs)
+        for r in m.doc["records"]:
+            if r["id"] in (by_id or {}):
+                r["sources"] = by_id[r["id"]]
+        return m
+
+    def sources(self, by_id, **kwargs):
+        return build_context(self.atlas(by_id), "punk-05-atlas", False, [], **kwargs)["sources"]
+
+    def test_exact_shape_numbering_dedupe_and_access(self):
+        got = self.sources({
+            "r-002": src((A, "snippet"), (B, "snippet")),
+            "r-003": src(("https://B.example/y/#top", "opened"), (C, "snippet")),
+            "r-004": src((B + "?utm_source=n", "snippet"), (A, "snippet")),
+        })
+        self.assertEqual(got, [
+            {"id": "S1", "url": A, "access": "snippet", "records": ["r-002", "r-004"]},
+            {"id": "S2", "url": B, "access": "opened", "records": ["r-002", "r-003", "r-004"]},
+            {"id": "S3", "url": C, "access": "snippet", "records": ["r-003"]},
+        ])
+
+    def test_numbers_follow_the_first_appearance_not_the_alphabet(self):
+        got = self.sources({"r-002": src((C, "opened")), "r-003": src((A, "opened"), (B, "opened"))})
+        self.assertEqual([(e["id"], e["url"]) for e in got], [("S1", C), ("S2", A), ("S3", B)])
+        for entry in got:
+            self.assertEqual(list(entry), ["id", "url", "access", "records"])
+
+    def test_the_dedupe_uses_the_normalized_url_and_keeps_the_first_form(self):
+        got = self.sources({"r-002": src(("https://B.example/y/", "snippet")),
+                            "r-003": src(("https://b.example/y", "snippet")),
+                            "r-004": src(("https://b.example/y?utm_campaign=q#f", "snippet")),
+                            "r-005": src(("https://b.example/y", "snippet"), ("https://b.example/y/", "snippet"))})
+        self.assertEqual(got, [{"id": "S1", "url": "https://B.example/y/", "access": "snippet",
+                                "records": ["r-002", "r-003", "r-004", "r-005"]}])
+
+    def test_the_scheme_is_not_case_sensitive(self):
+        got = self.sources({"r-002": src(("HTTPS://A.com/x", "snippet")), "r-003": src(("https://a.com/x", "opened")),
+                            "r-004": src(("Http://b.example/y", "opened"))})
+        self.assertEqual(got, [
+            {"id": "S1", "url": "HTTPS://A.com/x", "access": "opened", "records": ["r-002", "r-003"]},
+            {"id": "S2", "url": "Http://b.example/y", "access": "opened", "records": ["r-004"]}])
+        self.dir = self.dir.parent / "reverse"
+        got = self.sources({"r-002": src(("https://a.com/x", "opened")), "r-003": src(("HTTPS://A.com/x", "opened"))})
+        self.assertEqual(got, [{"id": "S1", "url": "https://a.com/x", "access": "opened", "records": ["r-002", "r-003"]}])
+
+    def test_opened_beats_snippet_in_both_orders(self):
+        for first, second in (("opened", "snippet"), ("snippet", "opened")):
+            with self.subTest(first=first):
+                self.dir = self.dir.parent / (self.dir.name + first)
+                got = self.sources({"r-002": src((A, first)), "r-003": src((A, second))})
+                self.assertEqual(got, [{"id": "S1", "url": A, "access": "opened", "records": ["r-002", "r-003"]}])
+        self.dir = self.dir.parent / "same"
+        got = self.sources({"r-002": src((A, "snippet"), (A, "snippet"))})
+        self.assertEqual(got[0]["access"], "snippet")
+
+    def test_locators_that_are_not_urls_are_ignored(self):
+        got = self.sources({"r-002": src(("docs/report.md", "opened"), ("file:///c/x.md", "opened"), ("ftp://a.example/x", "opened"),
+                                         ("https://a.example/a b", "opened"), ("https://a.example/a\nb", "opened"),
+                                         ("https://a.example/" + "q" * 2040, "opened"), (" " + A, "opened"), (B, "opened"))})
+        self.assertEqual(got, [{"id": "S1", "url": B, "access": "opened", "records": ["r-002"]}])
+        exact = "https://a.example/" + "q" * (2048 - len("https://a.example/"))
+        self.assertEqual(len(exact), 2048)
+        self.assertEqual([e["url"] for e in self.sources({"r-002": src((exact, "opened"))})], [exact])
+        self.assertEqual(self.sources({"r-002": src((exact + "q", "opened"))}), [])
+
+    def test_no_findings_or_no_sources_give_an_empty_list(self):
+        for rows in (P12_ROWS[:1], P12_ROWS[:23]):
+            self.dir = self.dir.parent / f"m{len(rows)}"
+            ctx = build_context(self.atlas(rows=rows), "punk-05-atlas", False, [])
+            self.assertEqual(ctx["sources"], [])
+            self.assertIn("sources", ctx)
+
+    def test_only_findings_count(self):
+        m = self.atlas({"r-002": src((A, "opened"))})
+        for r in m.doc["records"]:
+            if r["id"] in ("r-016", "r-024", "r-001"):
+                r["sources"] = src((C, "opened"))
+        self.assertEqual([e["url"] for e in build_context(m, "punk-05-atlas", False, [])["sources"]], [A])
+
+    def test_a_finding_not_passed_adds_nothing_and_with_include_it_does(self):
+        m = self.atlas({"r-002": src((A, "opened")), "r-003": src((B, "opened"))})
+        records = m.doc["records"]
+        real = sys.modules["punk_core.context"].select_context
+
+        def select(mission, satellite, full, include):
+            passed, readable = real(mission, satellite, full, include)
+            if "r-003" not in include:
+                passed = [r for r in passed if r["id"] != "r-003"]
+            return passed, readable
+
+        with mock.patch("punk_core.context.select_context", select):
+            ctx = build_context(m, "punk-05-atlas", False, [])
+            self.assertEqual([e["url"] for e in ctx["sources"]], [A])
+            self.assertIn("r-003", [e["id"] for e in ctx["records_not_passed"]])
+            ctx = build_context(m, "punk-05-atlas", False, ["r-003"])
+            self.assertEqual([(e["id"], e["url"]) for e in ctx["sources"]], [("S1", A), ("S2", B)])
+            self.assertNotIn("r-003", [e["id"] for e in ctx["records_not_passed"]])
+        self.assertEqual(len(records), 23)
+
+    def test_sources_index_reads_only_the_records_it_is_given(self):
+        a = {"id": "r-002", "type": "finding", "sources": src((A, "opened"))}
+        b = {"id": "r-003", "type": "finding", "sources": src((B, "opened"))}
+        self.assertEqual([e["id"] for e in sources_index([a])], ["S1"])
+        self.assertEqual([e["url"] for e in sources_index([b, a])], [B, A])
+        self.assertEqual(sources_index([]), [])
+
+    def test_full_uses_every_record_of_the_context(self):
+        m = self.atlas({"r-002": src((A, "snippet")), "r-009": src((B, "opened"), (A, "opened"))})
+        ctx = build_context(m, "punk-05-atlas", True, [])
+        self.assertEqual(ctx["selection"]["mode"], "full")
+        self.assertEqual(ctx["sources"], [
+            {"id": "S1", "url": A, "access": "opened", "records": ["r-002", "r-009"]},
+            {"id": "S2", "url": B, "access": "opened", "records": ["r-009"]}])
+
+    def test_the_key_is_only_in_atlas_and_the_other_contexts_are_unchanged(self):
+        m = self.atlas({"r-002": src((A, "opened"))})
+        for satellite in SATELLITES:
+            ctx = build_context(m, satellite, False, [])
+            self.assertEqual("sources" in ctx, satellite == "punk-05-atlas", satellite)
+            if satellite != "punk-05-atlas":
+                self.assertEqual(ctx["runtime_limits"]["rules"], [
+                    f"Keep the content of each draft under about {m.draft_words} words.",
+                    f"punk-04-pythagoras only: use at most {m.search_limit} web searches.",
+                    "Your final response is only the JSON array of record drafts; before it, use your tools whenever your task needs them.",
+                    "Output must be valid JSON: escape backslashes and double quotes inside strings.",
+                    NOT_PASSED_RULE])
+                self.assertNotIn("S1", dump_json(ctx).decode("utf-8").replace("S/ ", ""))
+
+    def test_atlas_without_sources_and_the_new_rule_has_the_shape_of_the_others(self):
+        m = self.atlas({"r-002": src((A, "opened"))})
+        atlas = build_context(m, "punk-05-atlas", False, [])
+        atlas.pop("sources")
+        atlas["runtime_limits"]["rules"].pop()
+        self.assertEqual(list(atlas), TOP_KEYS + ["selection"])
+        self.assertEqual(atlas["runtime_limits"]["rules"][-1], NOT_PASSED_RULE)
+
+    def test_key_order_of_atlas(self):
+        ctx = build_context(self.atlas(), "punk-05-atlas", False, [])
+        self.assertEqual(list(ctx), ["ok", "satellite", "mission", "state", "runtime_limits", "records",
+                                     "records_not_passed", "sources", "selection"])
+
+    def test_deterministic_and_the_hash_matches_the_file(self):
+        m = self.atlas({"r-002": src((A, "opened"), (B, "snippet")), "r-003": src((B, "opened"))})
+        first = dump_json(build_context(m, "punk-05-atlas", False, []))
+        self.assertEqual(first, dump_json(build_context(m, "punk-05-atlas", False, [])))
+        context = build_context(m, "punk-05-atlas", False, [])
+        path, digest = write_context_file(m, "punk-05-atlas", context)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(digest, hashlib.sha256(first).hexdigest())
+        self.assertEqual(json.loads(first)["sources"][1]["records"], ["r-002", "r-003"])
+
+    def test_the_cli_prints_sources_for_atlas(self):
+        m = self.atlas({"r-002": src((A, "opened"))})
+        path = self.dir / "punk-records.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["records"] = m.doc["records"]
+        path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(punk_records.main(["context", "--mission-dir", str(self.dir)]), 0)
+        self.assertEqual(json.loads(out.getvalue())["sources"],
+                         [{"id": "S1", "url": A, "access": "opened", "records": ["r-002"]}])
 
 
 if __name__ == "__main__":
