@@ -6126,6 +6126,43 @@ class MissionIdGuardTests(CoreGuardBase):
                     self.assertEqual((code, out["ok"]), (1, False))
 
 
+class NextLinearTests(unittest.TestCase):
+    """Mission.next_linear skips inactive phases and stays on COMPLETED once there."""
+
+    def mission(self, mode, hitl_after_verdict):
+        roles = json.loads((VEGAPUNK_DIR / "roles.json").read_text(encoding="utf-8"))
+        doc = {"mission": {"roster": list(punk_protocol.DEFAULT_ROSTERS[mode])}}
+        engine = {"hitl_after_verdict": hitl_after_verdict}
+        return punk_mission.Mission(Path("unused"), doc, [], engine, roles)
+
+    def test_completed_is_its_own_successor(self):
+        for mode in ("light", "standard", "full"):
+            for hitl in (False, True):
+                with self.subTest(mode=mode, hitl_after_verdict=hitl):
+                    self.assertEqual(self.mission(mode, hitl).next_linear("COMPLETED"), "COMPLETED")
+
+    def test_sequence_for_each_roster(self):
+        light = ["DEFINED", "IDEATION", "VERDICT"]
+        standard = ["DEFINED", "RESEARCH", "IDEATION", "CRITIQUE", "VERDICT"]
+        full = ["DEFINED", "RESEARCH", "IDEATION", "CRITIQUE", "VERDICT", "HITL_APPROVAL",
+                "EXECUTION", "OPERATIONS"]
+        expected = {
+            ("light", False): light + ["COMPLETED", "COMPLETED"],
+            ("light", True): light + ["HITL_APPROVAL", "COMPLETED", "COMPLETED"],
+            ("standard", False): standard + ["COMPLETED", "COMPLETED"],
+            ("standard", True): standard + ["HITL_APPROVAL", "COMPLETED", "COMPLETED"],
+            ("full", False): full + ["COMPLETED", "COMPLETED"],
+            ("full", True): full + ["COMPLETED", "COMPLETED"],
+        }
+        for (mode, hitl), phases in expected.items():
+            with self.subTest(mode=mode, hitl_after_verdict=hitl):
+                m = self.mission(mode, hitl)
+                walked = ["DEFINED"]
+                for _ in range(len(phases) - 1):
+                    walked.append(m.next_linear(walked[-1]))
+                self.assertEqual(walked, phases)
+
+
 class ChoiceSourceTests(unittest.TestCase):
     """The valid modes, decisions and pause kinds have one source: punk_core.protocol."""
 
