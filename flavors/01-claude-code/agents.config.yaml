@@ -31,6 +31,13 @@ satellites:
     color: cyan
     maxTurns: 12  # room for the per-mission search limit plus page fetches
     tools: [WebSearch, WebFetch, Read, Grep, Glob]
+    # Enforces the per-round search budget (flavors/01-claude-code/.claude/vegapunk/search_guard.py).
+    hooks:
+      PreToolUse:
+        - matcher: WebSearch
+          hooks:
+            - type: command
+              command: python -I -B "$CLAUDE_PROJECT_DIR/.claude/vegapunk/search_guard.py"
   punk-05-atlas:
     model: haiku
     color: orange

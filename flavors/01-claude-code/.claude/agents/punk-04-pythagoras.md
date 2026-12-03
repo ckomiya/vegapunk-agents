@@ -12,6 +12,12 @@ model: sonnet
 color: cyan
 maxTurns: 12
 omitClaudeMd: true
+hooks:
+  PreToolUse:
+    - matcher: WebSearch
+      hooks:
+        - type: command
+          command: python -I -B "$CLAUDE_PROJECT_DIR/.claude/vegapunk/search_guard.py"
 ---
 
 # Shared protocol (prepended to every satellite prompt)

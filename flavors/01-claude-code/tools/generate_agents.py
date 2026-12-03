@@ -10,7 +10,7 @@ Generated outputs:
     .claude/skills/vegapunk/SKILL.md            the /vegapunk engine skill, from
                                                 templates/skill-vegapunk.md + Part B of stella.md
     .claude/vegapunk/punk_core/**.py            byte-for-byte copy of flavors/_shared/punk_core/
-The hand-written .claude/vegapunk/punk_records.py is never touched or checked.
+The hand-written .claude/vegapunk/punk_records.py and .claude/vegapunk/search_guard.py are never touched or checked.
 
 Usage:
     python generate_agents.py          # write the files
@@ -43,7 +43,7 @@ REPO_BLOB_URL = "https://github.com/ckomiya/vegapunk-agents/blob/main/"
 MD_LINK_RE = re.compile(r"(\]\()([^)\s]+)(\))")
 SCHEMAS_DIR = REPO_ROOT / "core" / "schemas"
 SCHEMA_FILES = ["punk-records.schema.json", "event.schema.json"]
-MANUAL_RUNTIME_FILES = {"punk_records.py"}
+MANUAL_RUNTIME_FILES = {"punk_records.py", "search_guard.py"}
 SHARED_CORE_DIR = FLAVOR_DIR.parent / "_shared" / "punk_core"
 CORE_COPY_DIR = RUNTIME_DIR / "punk_core"
 
@@ -154,7 +154,70 @@ def load_config() -> dict:
         bad = [t for t in tools if t not in ALLOWED_TOOLS]
         if bad:
             raise GenError(f"{sid}: unsupported tools {bad} (allowed: {sorted(ALLOWED_TOOLS)})")
+        if "hooks" in c:
+            check_hooks(sid, c["hooks"])
     return cfg
+
+
+def _nonempty_str(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def check_hooks(sid: str, hooks) -> None:
+    """Validate the optional per-agent `hooks` mapping (the shape of the subagent frontmatter `hooks:` field)."""
+    if not isinstance(hooks, dict) or not hooks:
+        raise GenError(f"{sid}: hooks must be a non-empty mapping of event name to a list of hook groups")
+    for event, groups in hooks.items():
+        where = f"{sid}: hooks.{event}"
+        if not _nonempty_str(event):
+            raise GenError(f"{sid}: hooks event names must be non-empty strings, got {event!r}")
+        if not isinstance(groups, list) or not groups:
+            raise GenError(f"{where} must be a non-empty list of groups")
+        for i, group in enumerate(groups):
+            gw = f"{where}[{i}]"
+            if not isinstance(group, dict) or set(group) - {"matcher", "hooks"}:
+                raise GenError(f"{gw} must be a mapping with only 'matcher' and 'hooks'")
+            if "matcher" in group and not _nonempty_str(group["matcher"]):
+                raise GenError(f"{gw}: matcher must be a non-empty string")
+            entries = group.get("hooks")
+            if not isinstance(entries, list) or not entries:
+                raise GenError(f"{gw}: 'hooks' must be a non-empty list")
+            for j, entry in enumerate(entries):
+                ew = f"{gw}.hooks[{j}]"
+                if not isinstance(entry, dict) or set(entry) != {"type", "command"}:
+                    raise GenError(f"{ew} must be a mapping with exactly 'type' and 'command'")
+                if entry["type"] != "command":
+                    raise GenError(f"{ew}: type must be 'command', got {entry['type']!r}")
+                if not _nonempty_str(entry["command"]) or "\n" in entry["command"]:
+                    raise GenError(f"{ew}: command must be a non-empty single-line string")
+
+
+def yaml_scalar(value: str) -> str:
+    """The value as a plain YAML scalar if that reads back exactly (quotes inside are kept); else double-quoted."""
+    try:
+        if yaml.safe_load("k: " + value) == {"k": value}:
+            return value
+    except yaml.YAMLError:
+        pass
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render_hooks(hooks: dict) -> str:
+    """The frontmatter `hooks:` block (already validated), two-space indented block YAML."""
+    lines = ["hooks:"]
+    for event, groups in hooks.items():
+        lines.append(f"  {event}:")
+        for group in groups:
+            indent = "      "  # continuation lines of a group; the first line starts with "    - "
+            if "matcher" in group:
+                lines.append(f"    - matcher: {yaml_scalar(group['matcher'])}")
+                lines.append(f"{indent}hooks:")
+            else:
+                lines.append("    - hooks:")
+            for entry in group["hooks"]:
+                lines.append(f"{indent}  - type: {entry['type']}")
+                lines.append(f"{indent}    command: {yaml_scalar(entry['command'])}")
+    return "\n".join(lines) + "\n"
 
 
 def render(sid: str, conf: dict, shared: str) -> str:
@@ -182,6 +245,7 @@ def render(sid: str, conf: dict, shared: str) -> str:
         + f"color: {conf['color']}\n"
         + f"maxTurns: {conf['maxTurns']}\n"
         + "omitClaudeMd: true\n"
+        + (render_hooks(conf["hooks"]) if "hooks" in conf else "")
         + "---\n"
     )
     return front + "\n" + shared + "\n\n" + body.strip("\n") + "\n"
