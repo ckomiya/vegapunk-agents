@@ -135,16 +135,11 @@ class ParseDraftsTests(unittest.TestCase):
         self.assert_parses(text, [{"author": "a", "type": "draft", "content": 'ex: [{"a":1}] end', "refs": []}],
                            extracted(3, 0))
 
-    def test_nan_in_an_extracted_array_is_accepted_as_in_a_clean_one(self):
-        # Pins the behaviour of before: json takes NaN in both paths. A later change must change both on purpose.
-        for text, delivery in (('[{"author":"a","confidence":NaN}]', None),
-                               ('Here:\n[{"author":"a","confidence":NaN}]', extracted(6, 0))):
-            with self.subTest(text=text):
-                drafts, found = parse_drafts(text)
-                self.assertEqual(found, delivery)
-                self.assertEqual(len(drafts), 1)
-                self.assertEqual(drafts[0]["author"], "a")
-                self.assertNotEqual(drafts[0]["confidence"], drafts[0]["confidence"])  # NaN
+    def test_nan_in_a_clean_array_and_in_an_extracted_one_is_refused(self):
+        # Before B-5a json took NaN in both paths and it was written to punk-records.json (see test_strict_input.py).
+        nan = "invalid JSON constant NaN"
+        self.assert_refuses('[{"author":"a","confidence":NaN}]', unparseable(0, nan))
+        self.assert_refuses('Here:\n[{"author":"a","confidence":NaN}]', unparseable(6, nan))
 
     def test_text_without_an_array_of_drafts(self):
         for text in ("", "   ", "\n", "\ufeff", "I wrote a refusal instead.", "Nothing: []", "[1,2] and [3]",

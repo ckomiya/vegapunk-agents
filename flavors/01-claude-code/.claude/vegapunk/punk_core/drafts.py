@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import TYPE_CHECKING
 
 from punk_core.protocol import (
@@ -132,22 +133,45 @@ def _is_object_list(value) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(item, dict) for item in value)
 
 
+class _NotFinite(ValueError):
+    """A NaN, an Infinity or a number too large for a float: JSON has no such value."""
+
+
+def _reject_constant(name: str):
+    raise _NotFinite(f"invalid JSON constant {name}")
+
+
+def _reject_overflow(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise _NotFinite(f"invalid JSON number {text}: it does not fit a float")
+    return value
+
+
+# The one place that decodes a delivery: no value that is not finite gets into a record.
+_STRICT = {"parse_constant": _reject_constant, "parse_float": _reject_overflow}
+
+
 def parse_drafts(text: str) -> tuple[list, dict | None]:
     """Read the drafts out of the text a satellite returned.
 
     Returns (drafts, delivery). A text that is a JSON array on its own is taken as it is (delivery None).
     Otherwise the one JSON array of objects inside the text is extracted and delivery says how many
     characters came before and after it; zero or several such arrays are errors, none is ever picked.
+    NaN, Infinity and numbers that overflow a float are refused wherever they stand.
     """
+    not_finite = None
     try:
-        whole = json.loads(text)
+        whole = json.loads(text, **_STRICT)
+    except _NotFinite as exc:
+        not_finite = exc
     except ValueError:
         pass
     else:
         if not isinstance(whole, list) or not whole:
             raise EngineError("drafts must be a non-empty JSON array")
         return whole, None
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(**_STRICT)
     found: list[tuple[int, int, list]] = []
     pos = text.find("[")
     while pos >= 0:
@@ -168,6 +192,8 @@ def parse_drafts(text: str) -> tuple[list, dict | None]:
             pos = text.find("[", end)
         else:
             pos = text.find("[", pos + 1)
+    if not_finite is not None:  # no candidate to blame: the text as a whole is what holds the value
+        raise EngineError(f"drafts are not valid JSON: {not_finite}")
     if not found:
         raise EngineError("no JSON array of drafts found")
     if len(found) > 1:

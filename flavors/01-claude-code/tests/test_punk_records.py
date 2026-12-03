@@ -3693,7 +3693,7 @@ class AbortTests(OpsBase):
             (b"Why.\r\n", "Why."),
             (b"Why.\n\n", "Why.\n"),
             (accented.encode("utf-8") + b"\n", accented),
-            (b"\xef\xbb\xbfWhy.\n", "\ufeffWhy."),  # a byte order mark is kept
+            (b"\xef\xbb\xbfWhy.\n", "Why."),  # a leading byte order mark is not text
         )
         for number, (data, reason) in enumerate(cases):
             with self.subTest(data=data):
@@ -3926,8 +3926,7 @@ class DecideTests(OpsBase):
             (b"  Why.  \n", "  Why.  "),
             (accented.encode("utf-8"), accented),
             (accented.encode("utf-8") + b"\n", accented),
-            (b"\xef\xbb\xbfWhy.\n", "﻿Why."),  # a byte order mark is kept
-            (b"\xef\xbb\xbf", "﻿"),  # and on its own it does not count as blank
+            (b"\xef\xbb\xbfWhy.\n", "Why."),  # a leading byte order mark is not text
         )
         texts = ("  Why.  ", "Why.\n", accented)  # recorded as given
         for decision, option in (("reactivate", "--note"), ("incomplete", "--reason")):
@@ -5351,9 +5350,11 @@ class InitCommandTests(Base):
             ("spaces around kept", b"  G  \n", "  G  "), ("leading break kept", b"\n  G", "\n  G"),
             ("UTF-8", "café — ñ ✓\n".encode("utf-8"), "café — ñ ✓"),
             ("quotes and backslashes", b'Say "hi" \\ there\n', 'Say "hi" \\ there'),
-            ("a BOM is kept", b"\xef\xbb\xbfG\n", "\ufeffG"),
-            ("a BOM alone is text", b"\xef\xbb\xbf", "\ufeff"),
-            ("a BOM and a break", b"\xef\xbb\xbf\n", "\ufeff"),
+            ("a leading BOM is not text", b"\xef\xbb\xbfG\n", "G"),
+            ("a BOM alone is an empty file", b"\xef\xbb\xbf", None),
+            ("a BOM and a break is an empty file", b"\xef\xbb\xbf\n", None),
+            ("only the first BOM goes", b"\xef\xbb\xbf\xef\xbb\xbfG", "\ufeffG"),
+            ("a BOM inside stays", b"G\xef\xbb\xbfH", "G\ufeffH"),
             ("not UTF-8", b"caf\xe9", ValueError), ("UTF-16", "G".encode("utf-16"), ValueError),
         )
         for name, data, goal in cells:
@@ -5569,7 +5570,7 @@ class InitApiTests(Base):
 
     def test_a_goal_callable_equals_a_goal_file(self):
         cells = ((b"G", "G"), (b"G\n", "G"), (b"G\r\n", "G"), (b"G\n\n", "G\n"), ("café — ñ\n".encode(), "café — ñ"),
-                 (b"\xef\xbb\xbfG\n", "﻿G"), (b"  G  ", "  G  "))
+                 (b"\xef\xbb\xbfG\n", "G"), (b"  G  ", "  G  "))
         for data, text in cells:
             path = self.write_file("goal.txt", data)
             with self.subTest(data):

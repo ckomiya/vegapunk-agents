@@ -132,7 +132,7 @@ def cmd_append(args) -> dict:
 
 def read_note_file(source: str, kind: str = "note") -> str:
     try:
-        text = Path(source).read_bytes().decode("utf-8")
+        text = Path(source).read_bytes().decode("utf-8-sig")  # a BOM at the start is not text
     except (OSError, UnicodeDecodeError) as exc:
         raise EngineError(f"cannot read {kind} from {source}: {exc}") from None
     if text.endswith("\r\n"):  # drop only the final line break of the file
