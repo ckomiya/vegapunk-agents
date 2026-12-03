@@ -5025,7 +5025,8 @@ class InitCommandTests(Base):
         self.assertEqual(files["engine.json"].decode("utf-8"), json.dumps(engine, ensure_ascii=False, indent=2) + "\n")
         context = json.loads(plain(files[context_name]))
         self.assertEqual(list(context), ["ok", "satellite", "mission", "state", "runtime_limits", "records",
-                                         "selection"])
+                                         "records_not_passed", "selection"])
+        self.assertEqual(context["records_not_passed"], [])
         self.assertEqual((context["ok"], context["satellite"]), (True, actor))
         self.assertEqual(context["mission"], {k: mission[k] for k in (
             "goal", "mode", "roster", "constraints", "max_iterations", "research_rounds")})
