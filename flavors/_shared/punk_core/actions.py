@@ -174,13 +174,13 @@ def decide(
 # Unlike the others, the drafts callable runs as soon as the mission loads, before its state is checked.
 def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> dict:
     m, records_schema, event_schema = load_mission(directory, runtime_dir)
-    drafts = validate_drafts(m, drafts() if callable(drafts) else drafts)
+    drafts, delivery = validate_drafts(m, drafts() if callable(drafts) else drafts)
 
     phase, actor = m.phase, m.actor_for(m.phase)
     written = []
     for d in drafts:
         written.append(m.add_record(d["author"], d["type"], d["content"], d["refs"], d))
-    m.add_event("satellite_idle", actor, {"phase": phase})
+    m.add_event("satellite_idle", actor, {"phase": phase, **({"delivery": delivery} if delivery else {})})
 
     refusal = next((r for r in written if r["type"] == "refusal"), None)
     # Any ops_log that says "not ready" holds the mission, whatever the others say.
@@ -230,7 +230,11 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
         m.go(m.next_linear(phase))
 
     commit(m, records_schema, event_schema)
-    return {"ok": True, "records": [r["id"] for r in written], "next": m.next_info(with_context=True)}
+    result = {"ok": True, "records": [r["id"] for r in written]}
+    if delivery:
+        result["delivery"] = delivery
+    result["next"] = m.next_info(with_context=True)
+    return result
 
 
 # The goal callable runs once, after the runtime files load and before any option is checked.

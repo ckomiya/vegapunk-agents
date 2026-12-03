@@ -123,7 +123,61 @@ def unresolved_flag_errors(tag: str, value, pending: list[str]) -> list[str]:
     return [f"{tag}: a verdict must resolve every earlier flag in 'flag_resolutions'; missing: {', '.join(missing)}"]
 
 
-def validate_drafts(m: Mission, text: str) -> list[dict]:
+# The only characters JSON allows around a value. str.strip and str.isspace also take
+# \xa0, \x1c-\x1f and more, which JSON does not, so neither is used to read a delivery.
+_JSON_BLANK = " \t\n\r"
+
+
+def _is_object_list(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(item, dict) for item in value)
+
+
+def parse_drafts(text: str) -> tuple[list, dict | None]:
+    """Read the drafts out of the text a satellite returned.
+
+    Returns (drafts, delivery). A text that is a JSON array on its own is taken as it is (delivery None).
+    Otherwise the one JSON array of objects inside the text is extracted and delivery says how many
+    characters came before and after it; zero or several such arrays are errors, none is ever picked.
+    """
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        pass
+    else:
+        if not isinstance(whole, list) or not whole:
+            raise EngineError("drafts must be a non-empty JSON array")
+        return whole, None
+    decoder = json.JSONDecoder()
+    found: list[tuple[int, int, list]] = []
+    pos = text.find("[")
+    while pos >= 0:
+        try:
+            value, end = decoder.raw_decode(text, pos)
+        except ValueError as exc:
+            after = pos + 1
+            while after < len(text) and text[after] in _JSON_BLANK:
+                after += 1
+            if text[after:after + 1] == "{":
+                raise EngineError(
+                    f"unparseable JSON array of drafts at character {pos}: {getattr(exc, 'msg', exc)}"
+                ) from None
+            pos = text.find("[", pos + 1)
+            continue
+        if _is_object_list(value):
+            found.append((pos, end, value))
+            pos = text.find("[", end)
+        else:
+            pos = text.find("[", pos + 1)
+    if not found:
+        raise EngineError("no JSON array of drafts found")
+    if len(found) > 1:
+        raise EngineError(f"ambiguous delivery: found {len(found)} JSON arrays of drafts, expected exactly one")
+    start, end, drafts = found[0]
+    return drafts, {"extracted": True, "leading_chars": start, "trailing_chars": len(text) - end}
+
+
+def validate_drafts(m: Mission, text: str) -> tuple[list[dict], dict | None]:
+    """Check the drafts of the active phase; returns (drafts, delivery) as parse_drafts does."""
     if m.doc["state"]["status"] != "active":
         raise EngineError(f"mission is {m.doc['state']['status']}; nothing can be appended")
     m.require_no_pause()
@@ -131,12 +185,7 @@ def validate_drafts(m: Mission, text: str) -> list[dict]:
     actor = m.actor_for(phase)
     if actor is None:
         raise EngineError(f"phase {phase} takes no satellite drafts")
-    try:
-        drafts = json.loads(text)
-    except ValueError as exc:
-        raise EngineError(f"drafts are not valid JSON: {exc}") from None
-    if not isinstance(drafts, list) or not drafts:
-        raise EngineError("drafts must be a non-empty JSON array")
+    drafts, delivery = parse_drafts(text)
 
     errors = []
     produced = PHASE_PRODUCES[phase]
@@ -242,4 +291,4 @@ def validate_drafts(m: Mission, text: str) -> list[dict]:
         errors.append(f"{phase} must contain exactly one {produced!r} record")
     if errors:
         raise EngineError(errors)
-    return drafts
+    return drafts, delivery

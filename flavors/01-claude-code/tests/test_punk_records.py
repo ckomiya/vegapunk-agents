@@ -4256,37 +4256,34 @@ class AppendTests(OpsBase):
     # -- the draft text --------------------------------------------------
     def test_text_that_is_not_a_list_of_drafts(self):
         bom = b"\xef\xbb\xbf"
-        start = "drafts are not valid JSON: Expecting value: line 1 column 1 (char 0)"
-        after_newline = "drafts are not valid JSON: Expecting value: line 2 column 1 (char 1)"
+        no_array = "no JSON array of drafts found"
         not_a_list = "drafts must be a non-empty JSON array"
         self.prepare("active")
         before = self.snapshot()
-        for data, message in (
-            (b"", start),
-            (b"   ", "drafts are not valid JSON: Expecting value: line 1 column 4 (char 3)"),
-            (b"\n", after_newline),
-            (b"\r\n", None),  # depends on the source, see below
-            (bom, start),
-            (bom + bom + self.GOOD.encode(), "drafts are not valid JSON: Unexpected UTF-8 BOM (decode using "
-                                             "utf-8-sig): line 1 column 1 (char 0)"),
-            (b"{}", not_a_list),
-            (b"null", not_a_list),
-            (b'"[]"', not_a_list),
-            (b"[]", not_a_list),
-        ):
+        for data in (b"", b"   ", b"\n", b"\r\n", bom):
             for source in ("-", "file"):
                 with self.subTest(data=data, source=source):
-                    expected = message or (after_newline if source == "file" else
-                                           "drafts are not valid JSON: Expecting value: line 2 column 1 (char 2)")
-                    self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [expected]}))
-        # A file is read with universal newlines, stdin is not: the position in the message differs.
-        for data, in_file, on_stdin in (
-            (b'[\r\n{"a" 1}]', "line 2 column 6 (char 7)", "line 2 column 6 (char 8)"),
-            (b'[\r{"a" 1}]', "line 2 column 6 (char 7)", "line 1 column 8 (char 7)"),
-        ):
-            for source, where in (("file", in_file), ("-", on_stdin)):
+                    self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [no_array]}))
+        for data in (b"{}", b"null", b'"[]"', b"[]"):
+            for source in ("-", "file"):
                 with self.subTest(data=data, source=source):
-                    message = f"drafts are not valid JSON: Expecting ':' delimiter: {where}"
+                    self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [not_a_list]}))
+        self.assertEqual(self.snapshot(), before)
+        # The reader drops one BOM only; a second one is text before the array, so the array is extracted.
+        # Each source is a fresh mission, since a delivery that is accepted writes.
+        for source in ("-", "file"):
+            with self.subTest(source=source):
+                self.prepare("active", f"two-boms-{source}")
+                code, out = self.raw_append(bom + bom + self.GOOD.encode(), source)
+                self.assertEqual((code, out["ok"], out["records"]), (0, True, ["r-002"]))
+                self.assertEqual(out["delivery"], {"extracted": True, "leading_chars": 1, "trailing_chars": 0})
+        self.prepare("active", "unparseable")
+        before = self.snapshot()
+        # The message of an array that does not parse names the character of its "[" and json's message only.
+        for data in (b'[\r\n{"a" 1}]', b'[\r{"a" 1}]'):
+            for source in ("file", "-"):
+                with self.subTest(data=data, source=source):
+                    message = "unparseable JSON array of drafts at character 0: Expecting ':' delimiter"
                     self.assertEqual(self.raw_append(data, source), (1, {"ok": False, "errors": [message]}))
         self.assertEqual(self.snapshot(), before)
 
