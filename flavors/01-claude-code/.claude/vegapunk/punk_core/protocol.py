@@ -22,6 +22,7 @@ DEFAULT_ROSTERS = {
     "standard": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
     "full": list(SATELLITES),
 }
+MODES = tuple(DEFAULT_ROSTERS)
 # Linear lifecycle (REVISION is never reached in linear order).
 LINEAR = [
     "DEFINED",

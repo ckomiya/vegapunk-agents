@@ -29,6 +29,8 @@ from punk_core.protocol import (
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_RESEARCH_ROUNDS,
     DRAFT_WORDS,
+    DECISIONS,
+    MODES,
     EngineError,
 )
 from punk_core.storage import (
@@ -220,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="file holding the goal text, used as given (final line break dropped)")
     p.add_argument("--constraint", action="append")
     p.add_argument("--done-criterion", action="append", metavar="TEXT")
-    p.add_argument("--mode", required=True, choices=["light", "standard", "full"])
+    p.add_argument("--mode", required=True, choices=MODES)
     p.add_argument("--roster", nargs="+", metavar="ID")
     p.add_argument("--max-iterations", type=int, default=2)
     p.add_argument("--research-rounds", type=int, default=DEFAULT_RESEARCH_ROUNDS, metavar="N",
@@ -255,7 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_approve)
 
     p = sub.add_parser("decide", parents=[common], help="Stella decides at a refusal or ops_not_ready pause")
-    p.add_argument("--decision", required=True, choices=["reactivate", "incomplete", "close"])
+    p.add_argument("--decision", required=True, choices=DECISIONS)
     src = p.add_mutually_exclusive_group()
     src.add_argument("--note", help="reactivate: what was missing or how to proceed, recorded as given")
     src.add_argument("--note-file", metavar="FILE", help="reactivate: file holding the note text")

@@ -3,6 +3,7 @@
 """Tests for .claude/vegapunk/punk_records.py (run: python -m unittest discover -s <this dir>)."""
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import inspect
@@ -28,6 +29,7 @@ try:
     from punk_core import views as punk_views
     from punk_core import actions as punk_actions
     from punk_core import mission as punk_mission
+    from punk_core import protocol as punk_protocol
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
 
@@ -6121,6 +6123,50 @@ class MissionIdGuardTests(CoreGuardBase):
                     self.assertEqual((code, out["ok"]), (0, True))
                 else:
                     self.assertEqual((code, out["ok"]), (1, False))
+
+
+class ChoiceSourceTests(unittest.TestCase):
+    """The valid modes, decisions and pause kinds have one source: punk_core.protocol."""
+
+    @staticmethod
+    def schema_enum(name, *path):
+        node = json.loads((VEGAPUNK_DIR / name).read_text(encoding="utf-8"))
+        for key in path:
+            node = node[key]
+        return node["enum"]
+
+    @staticmethod
+    def cli_choices(command, option):
+        parser = punk_records.build_parser()
+        subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        return next(a.choices for a in subparsers.choices[command]._actions if option in a.option_strings)
+
+    def test_constants_match_the_schema_enums(self):
+        records_mode = self.schema_enum("punk-records.schema.json", "properties", "mission", "properties", "mode")
+        event_mode = self.schema_enum("event.schema.json", "allOf", 0, "then", "properties", "payload", "properties", "mode")
+        self.assertEqual(list(punk_protocol.MODES), records_mode)
+        self.assertEqual(list(punk_protocol.MODES), event_mode)
+        pause_kinds = self.schema_enum(
+            "event.schema.json", "allOf", 4, "then", "properties", "payload", "properties", "kind"
+        )
+        self.assertEqual(list(punk_protocol.PAUSE_KINDS), pause_kinds)
+        # hitl_resolved also records the outcomes of approve and abort; decide takes the rest.
+        resolved = self.schema_enum(
+            "event.schema.json", "allOf", 5, "then", "properties", "payload", "properties", "decision"
+        )
+        self.assertEqual(["approved", "aborted"], [d for d in resolved if d not in punk_protocol.DECISIONS])
+        self.assertEqual(list(punk_protocol.DECISIONS), [d for d in resolved if d in punk_protocol.DECISIONS])
+
+    def test_values_and_order(self):
+        self.assertEqual(punk_protocol.MODES, ("light", "standard", "full"))
+        self.assertEqual(punk_protocol.DECISIONS, ("reactivate", "incomplete", "close"))
+        self.assertEqual(punk_protocol.PAUSE_KINDS, ("approval", "refusal", "ops_not_ready"))
+
+    def test_cli_choices_are_the_constants_in_the_same_order(self):
+        self.assertEqual(list(self.cli_choices("init", "--mode")), ["light", "standard", "full"])
+        self.assertEqual(list(self.cli_choices("init", "--mode")), list(punk_protocol.MODES))
+        self.assertEqual(list(self.cli_choices("decide", "--decision")), ["reactivate", "incomplete", "close"])
+        self.assertEqual(list(self.cli_choices("decide", "--decision")), list(punk_protocol.DECISIONS))
 
 
 if __name__ == "__main__":
