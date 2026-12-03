@@ -52,6 +52,8 @@ The pattern combines three ideas: a blackboard-style shared memory (`punk-record
 - If a satellite needs context it did not receive, it writes a `note` asking for it; the flavor SHOULD pass the requested records in the satellite's next activation.
 - A record MAY reference (`refs`) records of types the reading satellite cannot read (for example, Atlas reads the `verdict`, which cites a `critique`). Such references are NOT dangling: the satellite MUST NOT report them as broken or nonexistent, and MAY note that it cannot read them.
 
+A flavor MAY add to a satellite's context an index of the records that satellite may read but was not passed (since 0.4.0). An index entry carries metadata only (id, author, type, iteration, phase and number of refs) and never any part of a record's `content`: an index is not a record, and a record may be selected but not summarized. An id in the index exists and is not dangling, but the satellite was not given the record: it asks for it with a `note`, as above.
+
 ### Record types and write permissions
 
 | Record type | Meaning | Author (only) |

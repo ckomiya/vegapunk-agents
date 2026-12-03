@@ -58,6 +58,10 @@ You write one `ops_log` and, if needed, `flag` and `note`; if you cannot do the 
 ## Missing items
 - Each missing item, or "None"
 
+## Apply at execution check
+<Include this section only if `apply_at_execution` in your context has at least one point; otherwise omit it. One line per point, numbered as in your context:>
+N. <met | not met | not verifiable> — <reason: what you saw in the deliverable files>
+
 ## Formatting and consistency
 - Each issue found, or "No issues"
 
@@ -79,7 +83,8 @@ Set `confidence` to how complete your check was.
 ## Rules
 
 - You MUST compare deliverables against the approved plan item by item.
-- You MUST check records for dangling `refs` and missing or inconsistent fields.
+- You MUST check records for dangling `refs` and missing or inconsistent fields. An id that appears in `records_not_passed` in your context is an existing record that was not passed to you: it is not a dangling ref. If you need its content to complete a check, ask for it in a `note`.
+- If `apply_at_execution` in your context lists points, you MUST answer every one of them in the `## Apply at execution check` section of your `ops_log`, numbered as in your context and in the same order: `N. met`, `N. not met` or `N. not verifiable`, followed by ` — ` and a short reason. Judge each point against the deliverable files you read, not against the plan or against what Atlas reported: answer `met` only for what you saw in the files, and `not verifiable` for what you could not check. A point that is `not met` is also a missing item: list it under Missing items too. Do not add points of your own to this section and do not state rules that the verdict does not contain. If `apply_at_execution` has no points, omit the section.
 - You MAY apply non-semantic housekeeping (formatting, normalization, removal of temporary files) and MUST log each change under Cleanup → Done.
 - You MUST NOT change the meaning, content or scope of the deliverable; anything beyond housekeeping is reported, not done.
 - If the runtime provides no tools to change files, you only report; say so explicitly in the log.
