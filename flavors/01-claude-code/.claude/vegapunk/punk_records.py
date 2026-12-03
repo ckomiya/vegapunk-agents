@@ -207,7 +207,7 @@ def read_text_file(source: str) -> str:
 
 
 def cmd_check_citations(args) -> dict:
-    """Read-only: check that the deliverables cite sources a reader can open (rules R2, R3, R7, R8)."""
+    """Read-only: check that the deliverables cite sources a reader can open (rules R1, R2, R3, R4)."""
     if not args.file:
         raise EngineError("pass at least one --file")
     m, _, _ = load_mission(resolve_dir(args), HERE)

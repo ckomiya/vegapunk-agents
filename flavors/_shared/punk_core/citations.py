@@ -87,7 +87,7 @@ def check_citations(
     records: list[dict], texts: dict[str, str], readable_types: set[str] | frozenset[str],
     *, include_content_urls: bool = False,
 ) -> dict:
-    """Check that the deliverables cite sources a reader can open (R2, R3, R7, R8)."""
+    """Check that the deliverables cite sources a reader can open (R1, R2, R3, R4)."""
     by_id = {r["id"]: r for r in records}
 
     # Locators of every finding, as {normalized: first form}, in order.
@@ -113,12 +113,12 @@ def check_citations(
             cited_ids.setdefault(rid, set()).add(name)
     cited_backed = set(cited_urls) & backed
 
-    r2 = sorted(
+    r1 = sorted(
         ({"url": first, "files": sorted(files)} for norm, (first, files) in cited_urls.items() if norm not in backed),
         key=lambda v: v["url"],
     )
 
-    r3 = []
+    r2 = []
     for rid in sorted(cited_ids):
         if rid not in by_id:
             reason = "missing"
@@ -126,18 +126,18 @@ def check_citations(
             reason = "unreadable"
         else:
             continue
-        r3.append({"id": rid, "reason": reason, "files": sorted(cited_ids[rid])})
+        r2.append({"id": rid, "reason": reason, "files": sorted(cited_ids[rid])})
 
     external = {rid: forms for rid, forms in locators.items() if forms}
-    r7 = [
+    r3 = [
         {"id": rid, "locators": list(external[rid].values()), "files": sorted(cited_ids[rid])}
         for rid in sorted(cited_ids)
         if rid in external and not (set(external[rid]) & set(cited_urls))
     ]
 
-    r8 = [{"reason": "no backed URL cited"}] if external and not cited_backed else []
+    r4 = [{"reason": "no backed URL cited"}] if external and not cited_backed else []
 
-    rules = {"R2": _rule(r2), "R3": _rule(r3), "R7": _rule(r7), "R8": _rule(r8)}
+    rules = {"R1": _rule(r1), "R2": _rule(r2), "R3": _rule(r3), "R4": _rule(r4)}
     return {
         "ok": all(rule["ok"] for rule in rules.values()),
         "rules": rules,

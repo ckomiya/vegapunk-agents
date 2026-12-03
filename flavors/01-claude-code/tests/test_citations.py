@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Christian Gonzales Komiya
-"""check_citations (rules R2, R3, R7, R8), URL extraction and normalization, and the check-citations command."""
+"""check_citations (rules R1, R2, R3, R4), URL extraction and normalization, and the check-citations command."""
 from __future__ import annotations
 
 import contextlib
@@ -109,7 +109,7 @@ class Normalize(unittest.TestCase):
     def test_unparseable_is_ignored(self):
         self.assertIsNone(normalize_url("https://[bad/x"))
         self.assertIsNone(normalize_url("https://a.com:notaport/x"))
-        self.assertEqual(check([finding("r-001", ["https://a.com/x"])], {"d.md": "https://[bad/x r-001"})["rules"]["R2"],
+        self.assertEqual(check([finding("r-001", ["https://a.com/x"])], {"d.md": "https://[bad/x r-001"})["rules"]["R1"],
                          {"ok": True, "violations": []})
 
     def test_locator_url_criteria(self):
@@ -124,20 +124,20 @@ class Normalize(unittest.TestCase):
         self.assertIsNone(locator_url(url + "a"))
 
 
-class RuleR2(unittest.TestCase):
+class RuleR1(unittest.TestCase):
     def test_an_invented_url_is_a_violation_with_its_file(self):
         out = check([finding("r-001", ["https://a.com/x"])], {"d.md": "see https://invented.com/z."})
         self.assertFalse(out["ok"])
-        self.assertEqual(out["rules"]["R2"], {"ok": False, "violations": [{"url": "https://invented.com/z", "files": ["d.md"]}]})
+        self.assertEqual(out["rules"]["R1"], {"ok": False, "violations": [{"url": "https://invented.com/z", "files": ["d.md"]}]})
 
     def test_the_backing_survives_normalization(self):
         records = [finding("r-001", ["https://a.com/x"])]
         for cited in ("https://A.COM/x/", "https://a.com/x?utm_source=n", "https://a.com/x#sec", "https://a.com/x."):
             with self.subTest(cited=cited):
                 out = check(records, {"d.md": cited})
-                self.assertEqual(out["rules"]["R2"], {"ok": True, "violations": []})
+                self.assertEqual(out["rules"]["R1"], {"ok": True, "violations": []})
         out = check([finding("r-001", ["https://a.com/x/#frag?utm_a=1"])], {"d.md": "https://a.com/x"})
-        self.assertTrue(out["rules"]["R2"]["ok"])
+        self.assertTrue(out["rules"]["R1"]["ok"])
 
     def test_the_backing_may_come_from_a_finding_nobody_cites(self):
         records = [finding("r-001", ["https://a.com/x"]), finding("r-002", ["https://b.com/y"])]
@@ -147,83 +147,83 @@ class RuleR2(unittest.TestCase):
     def test_the_first_form_and_every_file_are_reported(self):
         out = check([finding("r-001", ["https://a.com/x"])],
                     {"b.md": "https://bad.com/Z/ https://bad.com/Z", "a.md": "https://bad.com/Z#f"})
-        self.assertEqual(out["rules"]["R2"]["violations"], [{"url": "https://bad.com/Z#f", "files": ["a.md", "b.md"]}])
+        self.assertEqual(out["rules"]["R1"]["violations"], [{"url": "https://bad.com/Z#f", "files": ["a.md", "b.md"]}])
 
     def test_a_non_finding_record_does_not_back_a_url(self):
         record = other("r-001", "note")
         record["sources"] = [{"locator": "https://a.com/x", "access": "opened"}]
-        self.assertFalse(check([record], {"d.md": "https://a.com/x"})["rules"]["R2"]["ok"])
+        self.assertFalse(check([record], {"d.md": "https://a.com/x"})["rules"]["R1"]["ok"])
 
 
-class RuleR3(unittest.TestCase):
+class RuleR2(unittest.TestCase):
     RECORDS = [other("r-001", "goal"), finding("r-002"), other("r-003", "critique"), other("r-004", "artifact")]
 
     def test_a_missing_id(self):
         out = check(self.RECORDS, {"d.md": "r-099"})
-        self.assertEqual(out["rules"]["R3"], {"ok": False, "violations": [{"id": "r-099", "reason": "missing", "files": ["d.md"]}]})
+        self.assertEqual(out["rules"]["R2"], {"ok": False, "violations": [{"id": "r-099", "reason": "missing", "files": ["d.md"]}]})
 
     def test_an_unreadable_type(self):
         out = check(self.RECORDS, {"d.md": "r-003 and r-004"})
-        self.assertEqual(out["rules"]["R3"]["violations"], [
+        self.assertEqual(out["rules"]["R2"]["violations"], [
             {"id": "r-003", "reason": "unreadable", "files": ["d.md"]},
             {"id": "r-004", "reason": "unreadable", "files": ["d.md"]}])
 
     def test_a_readable_id_is_ok(self):
-        self.assertEqual(check(self.RECORDS, {"d.md": "r-001, r-002."})["rules"]["R3"], {"ok": True, "violations": []})
+        self.assertEqual(check(self.RECORDS, {"d.md": "r-001, r-002."})["rules"]["R2"], {"ok": True, "violations": []})
 
     def test_ids_inside_words_do_not_count(self):
-        self.assertTrue(check(self.RECORDS, {"d.md": "ver-099 r-0999x"})["rules"]["R3"]["ok"])
-        self.assertFalse(check(self.RECORDS, {"d.md": "r-099,"})["rules"]["R3"]["ok"])
+        self.assertTrue(check(self.RECORDS, {"d.md": "ver-099 r-0999x"})["rules"]["R2"]["ok"])
+        self.assertFalse(check(self.RECORDS, {"d.md": "r-099,"})["rules"]["R2"]["ok"])
 
     def test_the_readable_types_come_from_the_argument(self):
         out = check_citations(self.RECORDS, {"d.md": "r-001 r-003"}, {"critique"})
-        self.assertEqual([v["id"] for v in out["rules"]["R3"]["violations"]], ["r-001"])
+        self.assertEqual([v["id"] for v in out["rules"]["R2"]["violations"]], ["r-001"])
 
 
-class RuleR7(unittest.TestCase):
+class RuleR3(unittest.TestCase):
     def test_one_of_two_locators_is_enough(self):
         records = [finding("r-001", ["https://a.com/1", "https://a.com/2"])]
         out = check(records, {"d.md": "r-001 https://a.com/2"})
-        self.assertEqual(out["rules"]["R7"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R3"], {"ok": True, "violations": []})
 
     def test_none_of_the_locators(self):
         records = [finding("r-001", ["https://a.com/1", "https://a.com/2"]), finding("r-002", ["https://b.com/1"])]
         out = check(records, {"d.md": "r-001 and https://b.com/1", "e.md": "r-001"})
-        self.assertEqual(out["rules"]["R7"], {"ok": False, "violations": [
+        self.assertEqual(out["rules"]["R3"], {"ok": False, "violations": [
             {"id": "r-001", "locators": ["https://a.com/1", "https://a.com/2"], "files": ["d.md", "e.md"]}]})
 
     def test_the_locator_in_another_file_of_the_set_is_enough(self):
         records = [finding("r-001", ["https://a.com/1"])]
         out = check(records, {"report.md": "r-001", "plan.md": "https://a.com/1"})
-        self.assertTrue(out["rules"]["R7"]["ok"])
+        self.assertTrue(out["rules"]["R3"]["ok"])
 
     def test_an_external_finding_not_cited_by_id_is_not_required(self):
         records = [finding("r-001", ["https://a.com/1"]), finding("r-002", ["https://b.com/1"])]
         out = check(records, {"d.md": "r-002 https://b.com/1"})
-        self.assertTrue(out["rules"]["R7"]["ok"])
+        self.assertTrue(out["rules"]["R3"]["ok"])
 
     def test_a_finding_without_locators_cited_by_id_is_not_required(self):
         records = [finding("r-001"), finding("r-002", ["https://a.com/1"]), finding("r-003", ["docs/a.md", "file:///x"])]
         out = check(records, {"d.md": "r-001 r-002 r-003 https://a.com/1"})
-        self.assertTrue(out["rules"]["R7"]["ok"])
+        self.assertTrue(out["rules"]["R3"]["ok"])
 
     def test_a_non_finding_is_never_required(self):
         record = other("r-001", "proposal")
         record["sources"] = [{"locator": "https://a.com/1", "access": "opened"}]
         out = check([record, finding("r-002", ["https://b.com/1"])], {"d.md": "r-001 https://b.com/1"})
-        self.assertTrue(out["rules"]["R7"]["ok"])
+        self.assertTrue(out["rules"]["R3"]["ok"])
 
     def test_the_p12_shape_gives_exactly_eight_violations(self):
         records, texts = p12_shape()
         out = check(records, texts)
-        self.assertEqual([v["id"] for v in out["rules"]["R7"]["violations"]],
+        self.assertEqual([v["id"] for v in out["rules"]["R3"]["violations"]],
                          ["r-001", "r-003", "r-004", "r-006", "r-007", "r-008", "r-010", "r-012"])
-        self.assertEqual(len(out["rules"]["R7"]["violations"]), 8)
-        first = out["rules"]["R7"]["violations"][0]
+        self.assertEqual(len(out["rules"]["R3"]["violations"]), 8)
+        first = out["rules"]["R3"]["violations"][0]
         self.assertEqual(first, {"id": "r-001", "locators": ["https://s1.example/a", "https://s1.example/b", "https://s1.example/c"],
                                  "files": ["experiment-plan.md", "validation-report.md"]})
         self.assertFalse(out["ok"])
-        for rule in ("R2", "R3", "R8"):
+        for rule in ("R1", "R2", "R4"):
             self.assertEqual(out["rules"][rule], {"ok": True, "violations": []})
         self.assertEqual(out["coverage"], {"cited_backed_urls": 3, "available_locators": 26})
 
@@ -242,31 +242,31 @@ def p12_shape():
                      "experiment-plan.md": f"{ids}\n"}
 
 
-class RuleR8(unittest.TestCase):
+class RuleR4(unittest.TestCase):
     def test_external_findings_and_no_url(self):
         out = check([finding("r-001", ["https://a.com/1"])], {"d.md": "r-001"})
-        self.assertEqual(out["rules"]["R8"], {"ok": False, "violations": [{"reason": "no backed URL cited"}]})
+        self.assertEqual(out["rules"]["R4"], {"ok": False, "violations": [{"reason": "no backed URL cited"}]})
 
     def test_one_backed_url_is_enough(self):
         out = check([finding("r-001", ["https://a.com/1"]), finding("r-002", ["https://a.com/2"])], {"d.md": "https://a.com/2"})
-        self.assertEqual(out["rules"]["R8"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R4"], {"ok": True, "violations": []})
 
     def test_no_external_findings_and_no_urls_is_ok(self):
         out = check([other("r-001", "goal"), finding("r-002")], {"d.md": "just text"})
         self.assertTrue(out["ok"])
-        self.assertEqual(out["rules"]["R8"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R4"], {"ok": True, "violations": []})
 
     def test_an_unbacked_url_does_not_count(self):
         out = check([finding("r-001", ["https://a.com/1"])], {"d.md": "https://other.com/9"})
-        self.assertFalse(out["rules"]["R8"]["ok"])
-        self.assertFalse(out["rules"]["R2"]["ok"])
+        self.assertFalse(out["rules"]["R4"]["ok"])
+        self.assertFalse(out["rules"]["R1"]["ok"])
         self.assertFalse(out["ok"])
 
     def test_empty_texts(self):
         out = check([finding("r-001", ["https://a.com/1"])], {})
-        self.assertEqual(out["rules"]["R8"]["violations"], [{"reason": "no backed URL cited"}])
-        self.assertEqual(out["rules"]["R7"], {"ok": True, "violations": []})
-        self.assertEqual(out["rules"]["R2"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R4"]["violations"], [{"reason": "no backed URL cited"}])
+        self.assertEqual(out["rules"]["R3"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R1"], {"ok": True, "violations": []})
         self.assertEqual(out["coverage"], {"cited_backed_urls": 0, "available_locators": 1})
         self.assertTrue(check([], {})["ok"])
 
@@ -282,10 +282,10 @@ class ContentUrlsFlag(unittest.TestCase):
 
     def test_without_the_flag_the_urls_have_no_backing(self):
         out = check(self.old_records(), self.TEXTS)
-        self.assertFalse(out["rules"]["R2"]["ok"])
-        self.assertEqual(len(out["rules"]["R2"]["violations"]), 3)
-        self.assertEqual(out["rules"]["R7"], {"ok": True, "violations": []})
-        self.assertEqual(out["rules"]["R8"], {"ok": True, "violations": []})
+        self.assertFalse(out["rules"]["R1"]["ok"])
+        self.assertEqual(len(out["rules"]["R1"]["violations"]), 3)
+        self.assertEqual(out["rules"]["R3"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R4"], {"ok": True, "violations": []})
         self.assertEqual(out["coverage"], {"cited_backed_urls": 0, "available_locators": 0})
 
     def test_with_the_flag_everything_is_ok(self):
@@ -293,16 +293,16 @@ class ContentUrlsFlag(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertEqual(out["coverage"], {"cited_backed_urls": 3, "available_locators": 3})
 
-    def test_with_the_flag_r7_and_r8_apply_to_the_content_urls(self):
+    def test_with_the_flag_r3_and_r4_apply_to_the_content_urls(self):
         out = check(self.old_records(), {"report.md": "r-002 r-003"}, include_content_urls=True)
-        self.assertEqual([v["id"] for v in out["rules"]["R7"]["violations"]], ["r-002", "r-003"])
-        self.assertFalse(out["rules"]["R8"]["ok"])
+        self.assertEqual([v["id"] for v in out["rules"]["R3"]["violations"]], ["r-002", "r-003"])
+        self.assertFalse(out["rules"]["R4"]["ok"])
 
     def test_the_flag_adds_to_the_sources(self):
         record = finding("r-001", ["https://a.com/1"], content="https://a.com/2")
         out = check([record], {"d.md": "https://a.com/2"}, include_content_urls=True)
         self.assertTrue(out["ok"])
-        self.assertFalse(check([record], {"d.md": "https://a.com/2"})["rules"]["R2"]["ok"])
+        self.assertFalse(check([record], {"d.md": "https://a.com/2"})["rules"]["R1"]["ok"])
 
 
 class SchemeCase(unittest.TestCase):
@@ -321,24 +321,24 @@ class SchemeCase(unittest.TestCase):
 
     def test_an_uppercase_citation_is_backed_by_a_lowercase_locator_and_the_reverse(self):
         out = check([finding("r-001", ["https://a.com/x"])], {"d.md": "r-001 (HTTPS://A.com/x)."})
-        self.assertEqual(out["rules"]["R2"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R1"], {"ok": True, "violations": []})
         self.assertEqual(out["coverage"], {"cited_backed_urls": 1, "available_locators": 1})
         self.assertTrue(out["ok"])
         out = check([finding("r-001", ["HTTPS://A.com/x"])], {"d.md": "r-001 https://a.com/x"})
-        self.assertEqual(out["rules"]["R2"], {"ok": True, "violations": []})
+        self.assertEqual(out["rules"]["R1"], {"ok": True, "violations": []})
         self.assertTrue(out["ok"])
 
     def test_a_finding_whose_only_locator_is_uppercase_is_external(self):
         records = [finding("r-001", ["HTTPS://A.com/x"])]
         out = check(records, {"d.md": "r-001"})
-        self.assertEqual(out["rules"]["R7"], {"ok": False, "violations": [
+        self.assertEqual(out["rules"]["R3"], {"ok": False, "violations": [
             {"id": "r-001", "locators": ["HTTPS://A.com/x"], "files": ["d.md"]}]})
-        self.assertFalse(out["rules"]["R8"]["ok"])
+        self.assertFalse(out["rules"]["R4"]["ok"])
         self.assertTrue(check(records, {"d.md": "r-001 https://a.com/x"})["ok"])
 
     def test_an_uppercase_unbacked_url_is_a_violation(self):
         out = check([finding("r-001", ["https://a.com/x"])], {"d.md": "HTTPS://Other.com/y."})
-        self.assertEqual(out["rules"]["R2"]["violations"], [{"url": "HTTPS://Other.com/y", "files": ["d.md"]}])
+        self.assertEqual(out["rules"]["R1"]["violations"], [{"url": "HTTPS://Other.com/y", "files": ["d.md"]}])
 
 
 class Properties(unittest.TestCase):
@@ -354,11 +354,11 @@ class Properties(unittest.TestCase):
         texts = {"z.md": "r-011 r-003 r-020 r-500 r-100 https://z.com/9 https://b.com/1 https://m.com/1",
                  "a.md": "r-020 https://z.com/9"}
         out = check(records, texts)
-        self.assertEqual([v["id"] for v in out["rules"]["R7"]["violations"]], ["r-003", "r-011", "r-020"])
-        self.assertEqual([v["id"] for v in out["rules"]["R3"]["violations"]], ["r-100", "r-500"])
-        self.assertEqual([v["url"] for v in out["rules"]["R2"]["violations"]],
+        self.assertEqual([v["id"] for v in out["rules"]["R3"]["violations"]], ["r-003", "r-011", "r-020"])
+        self.assertEqual([v["id"] for v in out["rules"]["R2"]["violations"]], ["r-100", "r-500"])
+        self.assertEqual([v["url"] for v in out["rules"]["R1"]["violations"]],
                          ["https://b.com/1", "https://m.com/1", "https://z.com/9"])
-        self.assertEqual(out["rules"]["R7"]["violations"][2]["files"], ["a.md", "z.md"])
+        self.assertEqual(out["rules"]["R3"]["violations"][2]["files"], ["a.md", "z.md"])
         self.assertEqual(out, check(records, texts))
         self.assertEqual(out, check(records, dict(reversed(list(texts.items())))))
 
@@ -374,9 +374,9 @@ class Properties(unittest.TestCase):
     def test_the_output_shape(self):
         out = check([], {})
         self.assertEqual(list(out), ["ok", "rules", "coverage"])
-        self.assertEqual(list(out["rules"]), ["R2", "R3", "R7", "R8"])
+        self.assertEqual(list(out["rules"]), ["R1", "R2", "R3", "R4"])
         self.assertEqual(list(out["coverage"]), ["cited_backed_urls", "available_locators"])
-        self.assertEqual(list(out["rules"]["R2"]), ["ok", "violations"])
+        self.assertEqual(list(out["rules"]["R1"]), ["ok", "violations"])
 
 
 def folder_hash(folder: Path) -> dict:
@@ -431,7 +431,7 @@ class Command(unittest.TestCase):
         self.assertEqual(printed, expected)
         self.assertEqual(code, 1)
         self.assertFalse(printed["ok"])
-        self.assertEqual(len(printed["rules"]["R7"]["violations"]), 8)
+        self.assertEqual(len(printed["rules"]["R3"]["violations"]), 8)
         self.assertEqual(list(printed), ["ok", "rules", "coverage"])
 
     def test_a_passing_check_exits_0(self):
@@ -445,7 +445,7 @@ class Command(unittest.TestCase):
         path = self.write("bom.md", "﻿r-002 https://s2.example/a", "utf-8")
         code, out = self.command(path)
         self.assertEqual(json.loads(out)["coverage"]["cited_backed_urls"], 1)
-        self.assertEqual(json.loads(out)["rules"]["R3"], {"ok": True, "violations": []})
+        self.assertEqual(json.loads(out)["rules"]["R2"], {"ok": True, "violations": []})
 
     def test_a_missing_file_is_a_normal_error(self):
         code, out = self.command(str(self.tmp / "nope.md"))
@@ -487,7 +487,7 @@ class Command(unittest.TestCase):
                 r["sources"], r["content"] = [], "see https://old.example/" + r["id"]
         doc_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
         path = self.write("c.md", "r-001 https://old.example/r-001")
-        self.assertFalse(json.loads(self.command(path)[1])["rules"]["R2"]["ok"])
+        self.assertFalse(json.loads(self.command(path)[1])["rules"]["R1"]["ok"])
         code, out = self.command(path, extra=["--include-content-urls"])
         self.assertEqual((code, json.loads(out)["ok"]), (0, True))
 

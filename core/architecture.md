@@ -60,10 +60,10 @@ A flavor MAY also add to a satellite's context a list of the external sources be
 
 Whether a mission requires its deliverables to cite sources is a constraint of the mission, not of the framework. When a mission does, a flavor MAY check, deterministically and without reading the sources, that the deliverable files are traceable to the findings. The check takes the mission's records and the text of the deliverable files, read together as one set, and has four rules:
 
-- R2: every URL written in the files is the URL of a source of some finding. URLs are compared after lowercasing the scheme and host and removing the fragment, `utm_*` parameters and a final `/`.
-- R3: every record id written in the files exists and is of a type that Atlas may read.
-- R7: every finding that has at least one source URL and that the files cite by record id also appears there with at least one of its URLs: a record id is not a source a reader can open.
-- R8: if any finding has a source URL, the files cite at least one of them.
+- R1: every URL written in the files is the URL of a source of some finding. URLs are compared after lowercasing the scheme and host and removing the fragment, `utm_*` parameters and a final `/`.
+- R2: every record id written in the files exists and is of a type that Atlas may read.
+- R3: every finding that has at least one source URL and that the files cite by record id also appears there with at least one of its URLs: a record id is not a source a reader can open.
+- R4: if any finding has a source URL, the files cite at least one of them.
 
 The check does not decide whether every fact is cited, whether a cited page says what is attributed to it, or whether a URL is attached to the right claim: it checks traceability, nothing more. It never changes records or files, and it is not part of the satellites' protocol.
 
