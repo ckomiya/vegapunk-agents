@@ -151,7 +151,7 @@ stateDiagram-v2
   - After a round, the mission goes `RESEARCH` → `RESEARCH` if at least one `finding` of that round carries `gaps` AND `state.research_round < mission.research_rounds`; otherwise it continues to the next active phase.
   - Every `phase_changed` into `RESEARCH` MUST carry `research_round`.
   - Each activation of `punk-04-pythagoras` reads the earlier findings and their `gaps`, and SHOULD investigate the gaps instead of repeating work.
-  - Research rounds do NOT count toward `max_iterations`. Flavors MAY apply their own limits (for example on searches) to each round.
+  - Research rounds do NOT count toward `max_iterations`. Flavors MAY apply their own limits to each round; for web searches, see "Search budget".
   - If `punk-04-pythagoras` is not in the roster, `RESEARCH` is skipped and `state.research_round` stays 0.
 - **Iteration counter.** `state.iteration` starts at 0 and is incremented each time the mission enters `REVISION`. Records carry the iteration in which they were written.
 - **Loop limit.** `mission.max_iterations` (default 2) caps the number of `REVISION` entries. A value of 0 forbids revisions.
@@ -182,6 +182,14 @@ stateDiagram-v2
   - It means that work was done but the goal was not fully met. It is distinct from `FAILED` (a `REJECTED` verdict or an unrecoverable error) and from `ABORTED`.
   - An `INCOMPLETE` mission keeps all its records.
 - **Failure.** A satellite or flavor that cannot continue (unrecoverable error) moves the mission to `FAILED` and emits `mission_failed` with a reason. A refusal is not a failure.
+
+### Search budget (since 0.4.0)
+
+The limit on web searches applies to each research round, not to the mission as a whole, and all the invocations of `punk-04-pythagoras` in that round share it, retries and reactivations included. Its value is `search_limit` in `engine.json`. An engine MAY enforce it.
+
+An engine that enforces it SHOULD record, in the `payload` of the `satellite_idle` event of `punk-04-pythagoras`, `searches = {"limit": int, "used": int, "denied": int}`, where `used = min(attempted, limit)` and `denied = max(0, attempted - limit)`, and `attempted` is the number of searches the satellite tried in the round. An absent `searches` key means "not measured": it is never `null` and never a padding `0`. The `payload` is open, so the event schema does not change.
+
+The sentence the satellite sees about the limit is a runtime rule. It does not state that the engine enforces the limit.
 
 ### Delivery extraction (since 0.4.0)
 
@@ -222,6 +230,7 @@ Every flavor MUST implement:
 - [ ] The three activation modes with the default rosters above, and Stella's roster override (always including `punk-01-shaka`).
 - [ ] The full lifecycle, including phase skipping, the iteration counter, the loop limit (`max_iterations`, default 2) and the `INCOMPLETE` state.
 - [ ] Research rounds: `research_rounds` (default 1), `state.research_round`, and re-entry into `RESEARCH` only when gaps are declared and the limit allows it.
+- [ ] Search budget: the web-search limit (`search_limit`) is per research round and shared by every invocation of `punk-04-pythagoras` in it. An engine MAY enforce it and, if it does, SHOULD record `payload.searches` in the `satellite_idle` event of `punk-04-pythagoras` (see "Search budget").
 - [ ] Shaka's verdict rules, including the forced `APPROVED`/`REJECTED` choice once the loop limit is reached.
 - [ ] Refusals: the pause for `stella`, `reactivate` only with her `note`, the limit of one reactivation per phase entry, and no automatic retry or reassignment.
 - [ ] Flags: the verdict gate on `flag_resolutions`, and later flags in the final report.

@@ -119,6 +119,18 @@ Files in `.vegapunk/missions/<id>/`:
 | `deliverable.md` | The final report: deliverable, verdict and, when present, the operations check, refusals, undecided flags and recorded reason |
 | `measurement/` | Output of `measure_mission.py` |
 
+## Search budget
+
+Unreleased (planned for 0.4.0).
+
+- **What it does:** the hook of `punk-04-pythagoras` refuses every search beyond `limit` in each research round, starting with number `limit`+1 (`limit` is `search_limit` of the mission's `engine.json`). The budget is per round and shared by all the Pythagoras invocations of that round; refused calls count as `denied`.
+- **It only runs if Claude Code runs hooks:** the project folder must be trusted, and `disableAllHooks`, `--bare` and `allowManagedHooksOnly` switch it off. Then there is NO limit and no warning; the signal is a missing `payload.searches` in `satellite_idle`.
+- **Budget guard, not a security boundary:** it fails open. On any internal failure the search is allowed and one JSON line is appended to `.vegapunk/search-guard.log`. This includes a missing or unreadable `engine.json`, an invalid `research_round`, and any unreadable `punk-records.json` of any mission in the project (until it is repaired).
+- **Requirements:** on Windows Claude Code runs the hook with Git Bash. `python` must resolve to Python 3 on the PATH; otherwise the hook fails with a code other than 2 and the limit is not applied. `jsonschema` is already required by the Punk Records script. The hook costs a few hundred milliseconds per search.
+- **Where it is registered:** only in the agent frontmatter, generated from `agents.config.yaml`. Registered also in settings, it would take two slots per search.
+- **How to read it:** the `satellite_idle` event of Pythagoras carries `payload.searches` = `{"limit", "used", "denied"}`, and the CLI output of the `append` command shows the same values. An absent key means not measured.
+- **Automation:** `claude -p` with a background subagent emits TWO `result` events; a script that reads only the first one misses the final answer.
+
 ## Configuration
 
 `agents.config.yaml` holds, per satellite, `model`, `color`, `tools` and `maxTurns`; and for the engine, `effort`. After editing, regenerate and copy `.claude/` again:
@@ -261,7 +273,7 @@ A model that breaks the draft contract fails visibly: `punk_records.py` rejects 
 - On some Claude Code versions subagents show as "Backgrounded agent" even though the skill asks for the foreground (the engine still waits for each one).
 - The engine rewrites each draft to save it, so its output is paid twice.
 - York's deliverable check covers structure and the approved plan, but not every 'Apply at execution' item, and it can miss small inconsistencies (P9, P12). It does not check facts on the web.
-- Runtime limits such as the web-search limit are stated in the prompt and in the runtime rules but not enforced; in P12 Pythagoras exceeded the mission's per-round limit by one search.
+- The web-search limit is stated in the prompt and in the runtime rules; the [search budget](#search-budget) hook applies it only if Claude Code runs hooks. In P12 (run before the hook existed) Pythagoras exceeded the mission's per-round limit by one search.
 - Atlas (Haiku) can refuse to write the deliverables if the plan defers verification checks to the founder; the mission then pauses as a `refusal`.
 - v0.3.1 states that the JSON contract covers only the final response and that satellites use their tools before it (shared protocol, the engine's fixed invocation text and the runtime rules). See [the isolated test](#v031-the-json-only-misreading-isolated-test).
 - A satellite can still wrap its final JSON in prose or a code fence. Unreleased (planned for 0.4.0): the script accepts such a delivery when it contains exactly one JSON array of record drafts, and records the extraction in the `satellite_idle` event (`payload.delivery`); with no array, several arrays or an unparseable one it still rejects the draft and the engine retries once. Seen in 4 of 20 isolated `claude -p` attempts after the v0.3.1 fix, and in 0 of 8 interactive ones. Replayed offline over the 165 recorded deliveries of earlier runs, the rule recovers 6 of the 11 that the previous check rejected (all from `claude -p`), with no false positives.

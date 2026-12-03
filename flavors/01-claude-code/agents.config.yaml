@@ -29,7 +29,7 @@ satellites:
   punk-04-pythagoras:
     model: sonnet
     color: cyan
-    maxTurns: 12  # room for the per-mission search limit plus page fetches
+    maxTurns: 12  # room for the per-round search limit plus page fetches
     tools: [WebSearch, WebFetch, Read, Grep, Glob]
     # Enforces the per-round search budget (flavors/01-claude-code/.claude/vegapunk/search_guard.py).
     hooks:
