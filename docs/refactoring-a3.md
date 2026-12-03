@@ -120,6 +120,8 @@ Argued, not yet demonstrated:
 
 ## 8. Costs and limits
 
+> **Update (2026-12-02):** follow-up commits after this report removed the compatibility wrappers from the CLI adapter, added validation inside the package for invalid `mode` and `decision` values, empty flag references and unknown pause kinds, validated `--mission-id` in every command, and gave the package's error messages neutral wording. Sections 8 and 9 describe the state at the end of the refactoring.
+
 - 115 more executable lines (+10.5%).
 - A generated copy of the package in each flavor duplicates code in the repository; CI checks that the copies match.
 - The local test suite takes about twice as long as before.
