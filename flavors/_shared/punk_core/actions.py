@@ -25,6 +25,7 @@ from punk_core.protocol import (
 from punk_core.storage import now, dump_json, load_runtime_files
 from punk_core.drafts import validate_drafts
 from punk_core.mission import Mission, load_mission, commit
+from punk_core.context import build_context, write_context_file
 from punk_core.budget import ledger_round_dir, read_slots, usage
 
 # A text, or a callable returning it: reading is lazy, so the error precedence is kept.
@@ -34,6 +35,26 @@ from punk_core.budget import ledger_round_dir, read_slots, usage
 # - init_mission: a broken runtime beats an unreadable goal, and an unreadable goal beats option errors.
 # - decide never reads two files in one call.
 TextSource = str | Callable[[], str]
+
+
+# The commit is the last operation of a command that can fail and does not write. What the answer needs is
+# computed BEFORE it, from the in-memory state the commit saves (the next step and, for a satellite, its
+# context); after it, only the context file is written. A failure while computing leaves every file as it was.
+# Left out of this order: the context file itself is a write, so if it fails after the commit the state has
+# changed (`context --write` makes the file again); and the commit writes several files, see `atomic_write_all`.
+def _prepare_next(m: Mission, with_context: bool = False) -> tuple[dict, dict | None]:
+    info = m.next_info()
+    context = build_context(m, info["actor"], False, []) if with_context and info["action"] == "invoke_satellite" else None
+    return info, context
+
+
+def _finish_next(m: Mission, prepared: tuple[dict, dict | None]) -> dict:
+    info, context = prepared
+    if context is not None:
+        path, digest = write_context_file(m, info["actor"], context)
+        info["context_file"] = str(path)
+        info["context_sha256"] = digest
+    return info
 
 
 def approve(directory: Path, *, runtime_dir: Path, note: str | None = None) -> dict:
@@ -48,8 +69,9 @@ def approve(directory: Path, *, runtime_dir: Path, note: str | None = None) -> d
     content = "Approved." + (f"\n\n{note}" if note else "")
     m.add_record("stella", "approval", content, [verdict["id"]] if verdict else [], {})
     m.go(m.next_linear("HITL_APPROVAL"))
+    prepared = _prepare_next(m, with_context=True)
     commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info(with_context=True)}
+    return {"ok": True, "next": _finish_next(m, prepared)}
 
 
 def fail_mission(directory: Path, *, runtime_dir: Path, reason: str) -> dict:
@@ -58,8 +80,9 @@ def fail_mission(directory: Path, *, runtime_dir: Path, reason: str) -> dict:
         raise EngineError(f"mission is already {m.doc['state']['status']}")
     m.require_no_pause()  # a pause is closed only by stella's recorded decision
     m.terminate("FAILED", "mission_failed", reason)
+    prepared = _prepare_next(m)
     commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info()}
+    return {"ok": True, "next": _finish_next(m, prepared)}
 
 
 def abort_mission(directory: Path, *, runtime_dir: Path, reason: TextSource, reject_blank: bool = False) -> dict:
@@ -72,8 +95,9 @@ def abort_mission(directory: Path, *, runtime_dir: Path, reason: TextSource, rej
     if m.pending_pause():
         m.add_event("hitl_resolved", "stella", {"decision": "aborted"})
     m.terminate("ABORTED", "mission_aborted", reason)
+    prepared = _prepare_next(m)
     commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info()}
+    return {"ok": True, "next": _finish_next(m, prepared)}
 
 
 def _write_stella_record(
@@ -100,8 +124,10 @@ def _write_stella_record(
     if missing:
         raise EngineError([f"ref {rid!r} does not exist" for rid in missing])
     m.add_record("stella", rtype, text, refs, {})
+    record_id = m.doc["records"][-1]["id"]
+    prepared = _prepare_next(m, with_context=True)
     commit(m, records_schema, event_schema)
-    return {"ok": True, "record_id": m.doc["records"][-1]["id"], "next": m.next_info(with_context=True)}
+    return {"ok": True, "record_id": record_id, "next": _finish_next(m, prepared)}
 
 
 def record_note(
@@ -168,8 +194,9 @@ def decide(
         m.add_event("hitl_resolved", "stella", {"decision": "incomplete"})
         m.terminate("INCOMPLETE", "mission_incomplete", reason)
 
+    prepared = _prepare_next(m, with_context=True)
     commit(m, records_schema, event_schema)
-    return {"ok": True, "next": m.next_info(with_context=True)}
+    return {"ok": True, "next": _finish_next(m, prepared)}
 
 
 PYTHAGORAS = "punk-04-pythagoras"
@@ -244,13 +271,14 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
     else:
         m.go(m.next_linear(phase))
 
-    commit(m, records_schema, event_schema)
     result = {"ok": True, "records": [r["id"] for r in written]}
     if delivery:
         result["delivery"] = delivery
     if searches:
         result["searches"] = searches
-    result["next"] = m.next_info(with_context=True)
+    prepared = _prepare_next(m, with_context=True)
+    commit(m, records_schema, event_schema)
+    result["next"] = _finish_next(m, prepared)
     return result
 
 
@@ -335,10 +363,11 @@ def init_mission(
         {},
     )
     m.go(m.next_linear("DEFINED"))
+    prepared = _prepare_next(m, with_context=True)
     commit(m, records_schema, event_schema, {directory / ENGINE_FILE: dump_json(engine)})
     return {
         "ok": True,
         "mission_id": mission_id,
         "mission_dir": str(directory),
-        "next": m.next_info(with_context=True),
+        "next": _finish_next(m, prepared),
     }
