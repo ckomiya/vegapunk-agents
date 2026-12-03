@@ -31,9 +31,9 @@ def select_context(m: Mission, satellite: str, full: bool, include: list[str]) -
     errors = []
     for rid in include:
         if rid not in by_id:
-            errors.append(f"--include {rid!r} does not exist")
+            errors.append(f"include {rid!r} does not exist")
         elif rid not in readable:
-            errors.append(f"--include {rid!r} has type {by_id[rid]['type']!r}, which {satellite} may not read")
+            errors.append(f"include {rid!r} has type {by_id[rid]['type']!r}, which {satellite} may not read")
     if errors:
         raise EngineError(errors)
 

@@ -15,7 +15,9 @@ VEGAPUNK_DIR = Path(__file__).resolve().parent.parent / ".claude" / "vegapunk"
 sys.path.insert(0, str(VEGAPUNK_DIR))
 try:
     import punk_records
+    from punk_core.context import select_context
     from punk_core.mission import load_mission
+    from punk_core.protocol import EngineError
     from punk_core.storage import load_runtime_files
 finally:
     sys.path.remove(str(VEGAPUNK_DIR))
@@ -81,6 +83,29 @@ class GetContextIncludeTests(unittest.TestCase):
             self.assertEqual(
                 punk_records.get_context(directory, runtime_dir=punk_records.HERE),
                 get(None),
+            )
+
+
+class IncludeMessageTests(unittest.TestCase):
+    """The include errors name the parameter, not a CLI option."""
+
+    def test_unknown_id_and_unreadable_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "m"
+            _run(["init", "--mission-dir", str(directory), "--goal", "g", "--mode", "light"])
+            mission, _, _ = load_mission(directory, punk_records.HERE)
+            satellite = mission.actor_for(mission.phase)
+            goal_id = mission.doc["records"][0]["id"]
+            self.assertEqual(mission.doc["records"][0]["type"], "goal")
+            mission.roles[satellite]["reads"] = ["finding"]
+            with self.assertRaises(EngineError) as raised:
+                select_context(mission, satellite, False, ["r-999", goal_id])
+            self.assertEqual(
+                raised.exception.errors,
+                [
+                    "include 'r-999' does not exist",
+                    f"include {goal_id!r} has type 'goal', which {satellite} may not read",
+                ],
             )
 
 

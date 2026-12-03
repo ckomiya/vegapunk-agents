@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import inspect
@@ -1708,7 +1709,7 @@ class ResearchRoundTests(Base):
             code, out = self.run_cli("init", "--goal", "G", "--mode", "standard",
                                      "--mission-dir", str(self.dir), "--research-rounds", value)
             self.assertNotEqual(code, 0, value)
-            self.assertTrue(any("--research-rounds" in e for e in out["errors"]), out)
+            self.assertTrue(any("research_rounds" in e for e in out["errors"]), out)
             self.assertFalse(self.dir.exists())
 
     GAP = {"question": "Q?", "why_needed": "W."}
@@ -2210,11 +2211,11 @@ class RefusalPauseTests(RefusalBase):
         self.assertEqual((self.doc(), self.events()), (records, events))
 
     def test_reactivate_without_a_note_is_rejected(self):
-        message = "reactivate requires a non-empty note (--note or --note-file)"
+        message = "reactivate requires a non-empty note"
         for extra in ((), ("--note", ""), ("--note", "  ")):
             self.assert_cli_rejects(("decide", "--decision", "reactivate", *extra), message)
         self.assert_cli_rejects(("decide", "--decision", "reactivate", "--note", "n", "--reason", "r"),
-                                "--reason is only valid with --decision incomplete")
+                                "reason is only valid with decision incomplete")
 
     def test_reactivate_records_the_decision_then_the_note_then_the_activation(self):
         start = len(self.events())
@@ -2270,11 +2271,11 @@ class RefusalPauseTests(RefusalBase):
         self.assert_valid()
 
     def test_incomplete_requires_a_reason_and_takes_no_note(self):
-        message = "incomplete requires a non-empty --reason"
+        message = "incomplete requires a non-empty reason"
         for extra in ((), ("--reason", " ")):
             self.assert_cli_rejects(("decide", "--decision", "incomplete", *extra), message)
         self.assert_cli_rejects(("decide", "--decision", "incomplete", "--reason", "r", "--note", "n"),
-                                "--note and --note-file are only valid with --decision reactivate")
+                                "note is only valid with decision reactivate")
 
     def test_incomplete_is_terminal(self):
         start = len(self.events())
@@ -2502,10 +2503,10 @@ class OpsNotReadyTests(OpsBase):
         path.write_bytes(b"A note.\n")
         for extra in (("--note", "n"), ("--note", ""), ("--note-file", str(path))):
             self.assert_cli_rejects(("decide", "--decision", "close", *extra),
-                                    "--note and --note-file are only valid with --decision reactivate")
+                                    "note is only valid with decision reactivate")
         for reason in ("r", ""):
             self.assert_cli_rejects(("decide", "--decision", "close", "--reason", reason),
-                                    "--reason is only valid with --decision incomplete")
+                                    "reason is only valid with decision incomplete")
 
     def test_close_completes_the_mission(self):
         self.not_ready()
@@ -2533,9 +2534,9 @@ class OpsNotReadyTests(OpsBase):
         self.not_ready()
         for extra in ((), ("--reason", " ")):
             self.assert_cli_rejects(("decide", "--decision", "incomplete", *extra),
-                                    "incomplete requires a non-empty --reason")
+                                    "incomplete requires a non-empty reason")
         self.assert_cli_rejects(("decide", "--decision", "incomplete", "--reason", "r", "--note", "n"),
-                                "--note and --note-file are only valid with --decision reactivate")
+                                "note is only valid with decision reactivate")
 
     def test_incomplete_is_terminal_and_the_report_keeps_the_ops_log(self):
         self.not_ready()
@@ -3033,7 +3034,7 @@ class ReasonFileTests(OpsBase):
         path = self.reason_file(b"r\n")
         usage = "invalid arguments (see --help)"
         self.assert_cli_rejects(self.COMMANDS["abort"], usage)
-        self.assert_cli_rejects(self.COMMANDS["incomplete"], "incomplete requires a non-empty --reason")
+        self.assert_cli_rejects(self.COMMANDS["incomplete"], "incomplete requires a non-empty reason")
         for command in self.COMMANDS.values():
             self.assert_cli_rejects((*command, "--reason", "r", "--reason-file", path), usage)
 
@@ -3051,18 +3052,18 @@ class ReasonFileTests(OpsBase):
                     self.assertEqual(self.snapshot(), before)
             with self.subTest(command=name, data="blank"):
                 self.assert_cli_rejects((*command, "--reason-file", self.reason_file(b" \n\t \n")),
-                                        f"{name} requires a non-empty --reason-file")
+                                        f"{name} requires a non-empty reason read from file")
 
     def test_reason_file_needs_the_incomplete_decision(self):
         self.pause()
         path = self.reason_file(b"r")
         self.assert_cli_rejects(("decide", "--decision", "reactivate", "--note", "n", "--reason-file", path),
-                                "--reason-file is only valid with --decision incomplete")
+                                "reason read from file is only valid with decision incomplete")
         self.dir = Path(self._tmp.name) / "ops"
         self.to_operations()
         self.not_ready()
         self.assert_cli_rejects(("decide", "--decision", "close", "--reason-file", path),
-                                "--reason-file is only valid with --decision incomplete")
+                                "reason read from file is only valid with decision incomplete")
 
 
 class ReportReasonTests(RefusalBase):
@@ -3682,7 +3683,7 @@ class AbortTests(OpsBase):
         for data in (b"", b"\n", b"\r\n", b"   ", b" \n\t \n"):
             with self.subTest(data=data):
                 self.assert_cli_rejects(("abort", "--reason-file", self.reason_file(data)),
-                                        "abort requires a non-empty --reason-file")
+                                        "abort requires a non-empty reason read from file")
 
     def test_reason_file_content(self):
         accented = "Cancelación: señal débil.\nSegundo párrafo — fin."
@@ -3737,10 +3738,10 @@ class DecideTests(OpsBase):
     """decide: which error wins, how note and reason are taken, and what each decision answers and writes."""
 
     NOT_PAUSED = "decide is only valid while a refusal or ops_not_ready pause is pending"
-    NOTE_ONLY = "--note and --note-file are only valid with --decision reactivate"
-    REASON_ONLY = "--reason is only valid with --decision incomplete"
-    REASON_FILE_ONLY = "--reason-file is only valid with --decision incomplete"
-    EMPTY_NOTE = "reactivate requires a non-empty note (--note or --note-file)"
+    NOTE_ONLY = "note is only valid with decision reactivate"
+    REASON_ONLY = "reason is only valid with decision incomplete"
+    REASON_FILE_ONLY = "reason read from file is only valid with decision incomplete"
+    EMPTY_NOTE = "reactivate requires a non-empty note"
     USED = ("punk-03-edison was already reactivated in this entry into IDEATION; "
             "only incomplete or abort are valid")
     CLOSE_AT_REFUSAL = "close is not valid at this pause (kind: refusal); valid: reactivate, incomplete, abort"
@@ -3885,8 +3886,8 @@ class DecideTests(OpsBase):
         self.prepare("refusal pause")
         for decision, option, message, file_message in (
             ("reactivate", "--note", self.EMPTY_NOTE, self.EMPTY_NOTE),
-            ("incomplete", "--reason", "incomplete requires a non-empty --reason",
-             "incomplete requires a non-empty --reason-file"),
+            ("incomplete", "--reason", "incomplete requires a non-empty reason",
+             "incomplete requires a non-empty reason read from file"),
         ):
             with self.subTest(decision, given="neither option"):
                 self.assert_decide_rejects(decision, (), message)
@@ -4934,10 +4935,10 @@ class InitCommandTests(Base):
     INVALID = "invalid arguments (see --help)"
     SHAKA_RULE = "roster must include punk-01-shaka (only Shaka issues verdicts)"
     OPTION_ERRORS = (  # the messages that name an option of the command line
-        ("--draft-words", "0", "--draft-words must be > 0"),
-        ("--max-iterations", "-1", "--max-iterations must be >= 0"),
-        ("--search-limit", "-1", "--search-limit must be >= 0"),
-        ("--research-rounds", "0", "--research-rounds must be >= 1"),
+        ("--draft-words", "0", "draft_words must be > 0"),
+        ("--max-iterations", "-1", "max_iterations must be >= 0"),
+        ("--search-limit", "-1", "search_limit must be >= 0"),
+        ("--research-rounds", "0", "research_rounds must be >= 1"),
     )
 
     def setUp(self):
@@ -5167,7 +5168,7 @@ class InitCommandTests(Base):
         missing = str(self.root / "missing.txt")
         cells = (
             (("--goal-file", missing, "--mode", "light"), [unreadable_error("goal", missing)]),
-            (("--goal", "G", "--mode", "light", "--max-iterations", "-1"), ["--max-iterations must be >= 0"]),
+            (("--goal", "G", "--mode", "light", "--max-iterations", "-1"), ["max_iterations must be >= 0"]),
             (("--goal", "G", "--mode", "light", "--roster", "punk-01-shaka", "punk-01-shaka"),
              ["roster has duplicate ids"]),
         )
@@ -5186,8 +5187,8 @@ class InitCommandTests(Base):
         d = ("--mission-dir", str(self.dir))
         cells = [
             (("--goal", "", "--mode", "light"), [self.EMPTY]),
-            (("--goal", "G", "--mode", "light", "--draft-words", "-5"), ["--draft-words must be > 0"]),
-            (("--goal", "G", "--mode", "light", "--research-rounds", "-3"), ["--research-rounds must be >= 1"]),
+            (("--goal", "G", "--mode", "light", "--draft-words", "-5"), ["draft_words must be > 0"]),
+            (("--goal", "G", "--mode", "light", "--research-rounds", "-3"), ["research_rounds must be >= 1"]),
             (("--goal", "G", "--mode", "light", "--roster", "punk-01-shaka", "punk-07-nobody"),
              ["roster has non-canonical ids: ['punk-07-nobody']"]),
             (("--goal", "G", "--mode", "light", "--roster", "zeta", "punk-01-shaka", "alpha"),
@@ -5213,8 +5214,8 @@ class InitCommandTests(Base):
         d = ("--mission-dir", str(self.dir))
         everything = ("--goal", " ", "--mode", "light", "--draft-words", "0", "--max-iterations", "-1",
                       "--search-limit", "-1", "--research-rounds", "0", "--roster", "x", "x")
-        errors = [self.EMPTY, "--draft-words must be > 0", "--max-iterations must be >= 0",
-                  "--search-limit must be >= 0", "--research-rounds must be >= 1",
+        errors = [self.EMPTY, "draft_words must be > 0", "max_iterations must be >= 0",
+                  "search_limit must be >= 0", "research_rounds must be >= 1",
                   "roster has non-canonical ids: ['x', 'x']", "roster has duplicate ids", self.SHAKA_RULE]
         self.assert_rejected((*everything, *d), errors)
         pieces = [("--goal", " "), ("--draft-words", "0"), ("--max-iterations", "-1"), ("--search-limit", "-1"),
@@ -5253,7 +5254,7 @@ class InitCommandTests(Base):
     def test_an_empty_goal_file_is_reported_with_the_option_errors(self):
         empty = self.write_file("empty.txt", b"\n")
         self.assert_rejected(("--goal-file", empty, "--mode", "light", "--max-iterations", "-1",
-                              "--mission-dir", str(self.dir)), [self.EMPTY, "--max-iterations must be >= 0"])
+                              "--mission-dir", str(self.dir)), [self.EMPTY, "max_iterations must be >= 0"])
 
     def test_argparse_decides_first_what_it_can(self):
         goal = self.write_file("goal.txt", b"G")
@@ -5687,10 +5688,10 @@ class InitApiTests(Base):
         with self.subTest("an unreadable goal wins over the option errors"):
             rejected(unreadable, ["cannot read goal from x: boom"], draft_words=0, max_iterations=-1, roster=["x", "x"])
         with self.subTest("an empty goal is listed with the option errors"):
-            rejected(source(""), [self.EMPTY, "--draft-words must be > 0"], draft_words=0)
+            rejected(source(""), [self.EMPTY, "draft_words must be > 0"], draft_words=0)
             rejected(source(" \n"), [self.EMPTY])
         with self.subTest("invalid options"):
-            rejected(source(), ["--max-iterations must be >= 0"], max_iterations=-1)
+            rejected(source(), ["max_iterations must be >= 0"], max_iterations=-1)
             rejected(source(), ["roster has duplicate ids"], roster=[self.SATELLITES[0], self.SATELLITES[0]])
         with self.subTest("an existing mission"):
             self.by_api.mkdir(parents=True)
@@ -5776,7 +5777,7 @@ class InitModeGuardTests(CoreGuardBase):
         fresh = Path(self._tmp.name) / "fresh"
         self.assert_rejected(
             fresh, lambda: self.call(fresh, goal=" ", draft_words=0, research_rounds=0),
-            ["the goal must not be empty", "--draft-words must be > 0", "--research-rounds must be >= 1",
+            ["the goal must not be empty", "draft_words must be > 0", "research_rounds must be >= 1",
              self.UNKNOWN])
 
     def test_a_broken_runtime_and_an_unreadable_goal_still_win(self):
@@ -6167,6 +6168,60 @@ class ChoiceSourceTests(unittest.TestCase):
         self.assertEqual(list(self.cli_choices("init", "--mode")), list(punk_protocol.MODES))
         self.assertEqual(list(self.cli_choices("decide", "--decision")), ["reactivate", "incomplete", "close"])
         self.assertEqual(list(self.cli_choices("decide", "--decision")), list(punk_protocol.DECISIONS))
+
+
+class NeutralMessageTests(unittest.TestCase):
+    """punk_core words its errors without CLI option names and names the parameter of the function that raises."""
+
+    PACKAGE = VEGAPUNK_DIR / "punk_core"
+    # (module, function, parameter it names, text literals of the message)
+    MESSAGES = (
+        ("actions.py", "abort_mission", "reason", ["abort requires a non-empty reason read from file"]),
+        ("actions.py", "decide", "note", ["note is only valid with decision reactivate"]),
+        ("actions.py", "decide", "reason", ["reason", " is only valid with decision incomplete"]),
+        ("actions.py", "decide", "reason_from_file", ["reason read from file"]),
+        ("actions.py", "decide", "note", ["reactivate requires a non-empty note"]),
+        ("actions.py", "decide", "reason", ["incomplete requires a non-empty ", "reason"]),
+        ("actions.py", "init_mission", "draft_words", ["draft_words must be > 0"]),
+        ("actions.py", "init_mission", "max_iterations", ["max_iterations must be >= 0"]),
+        ("actions.py", "init_mission", "search_limit", ["search_limit must be >= 0"]),
+        ("actions.py", "init_mission", "research_rounds", ["research_rounds must be >= 1"]),
+        ("context.py", "select_context", "include", ["include ", " does not exist"]),
+        ("context.py", "select_context", "include", ["include ", " has type "]),
+    )
+
+    def function(self, module, name):
+        tree = ast.parse((self.PACKAGE / module).read_text(encoding="utf-8"))
+        return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+
+    @staticmethod
+    def literals(node):
+        return {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+    def test_each_message_names_a_parameter_of_its_function(self):
+        for module, name, parameter, texts in self.MESSAGES:
+            with self.subTest(function=name, parameter=parameter, texts=texts):
+                node = self.function(module, name)
+                arguments = {a.arg for a in node.args.args + node.args.kwonlyargs}
+                self.assertIn(parameter, arguments)
+                found = self.literals(node)
+                for text in texts:
+                    self.assertIn(text, found)
+                self.assertTrue(any(parameter in text for text in texts) or parameter == "reason_from_file", texts)
+
+    def test_no_text_literal_names_a_cli_option(self):
+        for path in sorted(self.PACKAGE.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docstrings = {
+                id(n.body[0].value)
+                for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)
+            }
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+                    with self.subTest(file=path.name, line=node.lineno):
+                        self.assertIsNone(re.search(r"--[A-Za-z]", node.value), node.value)
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ def abort_mission(directory: Path, *, runtime_dir: Path, reason: TextSource, rej
         raise EngineError(f"mission is already {m.doc['state']['status']}")
     reason = reason() if callable(reason) else reason
     if reject_blank and not reason.strip():
-        raise EngineError("abort requires a non-empty --reason-file")
+        raise EngineError("abort requires a non-empty reason read from file")
     if m.pending_pause():
         m.add_event("hitl_resolved", "stella", {"decision": "aborted"})
     m.terminate("ABORTED", "mission_aborted", reason)
@@ -133,13 +133,13 @@ def decide(
             f"valid: {', '.join(m.pause_decisions(kind))}"
         )
     if decision != "reactivate" and note is not None:
-        raise EngineError("--note and --note-file are only valid with --decision reactivate")
+        raise EngineError("note is only valid with decision reactivate")
     for option, value in (
-        ("--reason", None if reason_from_file else reason),
-        ("--reason-file", reason if reason_from_file else None),
+        ("reason", None if reason_from_file else reason),
+        ("reason read from file", reason if reason_from_file else None),
     ):
         if decision != "incomplete" and value is not None:
-            raise EngineError(f"{option} is only valid with --decision incomplete")
+            raise EngineError(f"{option} is only valid with decision incomplete")
 
     if decision == "reactivate":
         satellite = m.actor_for(m.phase)
@@ -150,7 +150,7 @@ def decide(
             )
         note = note() if callable(note) else note
         if note is None or not note.strip():
-            raise EngineError("reactivate requires a non-empty note (--note or --note-file)")
+            raise EngineError("reactivate requires a non-empty note")
         if kind not in PAUSE_KINDS:  # approval and ops_not_ready are refused above
             raise EngineError(f"unknown pause kind {kind!r}; valid: {', '.join(PAUSE_KINDS)}")
         m.add_event("hitl_resolved", "stella", {"decision": "reactivate"})
@@ -162,7 +162,7 @@ def decide(
     else:
         reason = reason() if callable(reason) else reason
         if reason is None or not reason.strip():
-            option = "--reason" if not reason_from_file else "--reason-file"
+            option = "reason" if not reason_from_file else "reason read from file"
             raise EngineError(f"incomplete requires a non-empty {option}")
         m.add_event("hitl_resolved", "stella", {"decision": "incomplete"})
         m.terminate("INCOMPLETE", "mission_incomplete", reason)
@@ -256,13 +256,13 @@ def init_mission(
     if not goal.strip():
         errors.append("the goal must not be empty")
     if draft_words <= 0:
-        errors.append("--draft-words must be > 0")
+        errors.append("draft_words must be > 0")
     if max_iterations < 0:
-        errors.append("--max-iterations must be >= 0")
+        errors.append("max_iterations must be >= 0")
     if search_limit < 0:
-        errors.append("--search-limit must be >= 0")
+        errors.append("search_limit must be >= 0")
     if research_rounds < 1:
-        errors.append("--research-rounds must be >= 1")
+        errors.append("research_rounds must be >= 1")
     if mode not in DEFAULT_ROSTERS:
         errors.append(f"unknown mode {mode!r}; valid: {', '.join(DEFAULT_ROSTERS)}")
     roster = list(roster) if roster else list(DEFAULT_ROSTERS.get(mode, ()))
