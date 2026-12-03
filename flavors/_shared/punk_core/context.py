@@ -102,6 +102,17 @@ NOT_PASSED_RULE = (
     "do not cite them in `refs`; if you need one, ask for it in a `note`."
 )
 
+PYTHAGORAS = "punk-04-pythagoras"
+
+
+def search_rule(limit: int) -> str:
+    return (
+        f"Web searches: at most {limit} per research round, counted across all your invocations in the round. "
+        "If a search is refused because the budget is used, do not look for another way around it: "
+        "structure what you have and declare what is still open in `gaps`."
+    )
+
+
 SOURCES_RULE = (
     "`sources` lists the external sources behind the findings you were given, each with an id (S1…), "
     "its URL and how it was read (opened or snippet). When the mission's constraints require citing sources, "
@@ -191,6 +202,7 @@ def runtime_rules(m: Mission, satellite: str | None = None) -> list[str]:
         "Output must be valid JSON: escape backslashes and double quotes inside strings.",
         NOT_PASSED_RULE,
         *([SOURCES_RULE] if satellite == ATLAS else []),
+        *([search_rule(m.search_limit)] if satellite == PYTHAGORAS else []),
     ]
 
 

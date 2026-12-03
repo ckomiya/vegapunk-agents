@@ -25,6 +25,7 @@ from punk_core.protocol import (
 from punk_core.storage import now, dump_json, load_runtime_files
 from punk_core.drafts import validate_drafts
 from punk_core.mission import Mission, load_mission, commit
+from punk_core.budget import ledger_round_dir, read_slots, usage
 
 # A text, or a callable returning it: reading is lazy, so the error precedence is kept.
 # - abort, note, flag, decide: a callable runs only once the mission can take the record.
@@ -171,6 +172,18 @@ def decide(
     return {"ok": True, "next": m.next_info(with_context=True)}
 
 
+PYTHAGORAS = "punk-04-pythagoras"
+
+
+def _searches(m: Mission) -> dict | None:
+    """Search budget usage of the current research round, or None if the ledger cannot be read."""
+    try:
+        slots = read_slots(ledger_round_dir(m.dir, m.doc["state"]["research_round"]))
+        return usage(slots, m.search_limit)
+    except Exception:
+        return None
+
+
 # Unlike the others, the drafts callable runs as soon as the mission loads, before its state is checked.
 def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> dict:
     m, records_schema, event_schema = load_mission(directory, runtime_dir)
@@ -180,7 +193,9 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
     written = []
     for d in drafts:
         written.append(m.add_record(d["author"], d["type"], d["content"], d["refs"], d))
-    m.add_event("satellite_idle", actor, {"phase": phase, **({"delivery": delivery} if delivery else {})})
+    searches = _searches(m) if actor == PYTHAGORAS else None  # read before the commit; no data means no key
+    idle = {"phase": phase, **({"delivery": delivery} if delivery else {}), **({"searches": searches} if searches else {})}
+    m.add_event("satellite_idle", actor, idle)
 
     refusal = next((r for r in written if r["type"] == "refusal"), None)
     # Any ops_log that says "not ready" holds the mission, whatever the others say.
@@ -233,6 +248,8 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
     result = {"ok": True, "records": [r["id"] for r in written]}
     if delivery:
         result["delivery"] = delivery
+    if searches:
+        result["searches"] = searches
     result["next"] = m.next_info(with_context=True)
     return result
 

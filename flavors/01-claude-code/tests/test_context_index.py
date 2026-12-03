@@ -37,6 +37,11 @@ NOT_PASSED_RULE = (
     "do not cite them in `refs`; if you need one, ask for it in a `note`."
 )
 ATLAS_KEYS = TOP_KEYS + ["sources"]
+SEARCH_RULE = (
+    "Web searches: at most 6 per research round, counted across all your invocations in the round. "
+    "If a search is refused because the budget is used, do not look for another way around it: "
+    "structure what you have and declare what is still open in `gaps`."
+)
 SOURCES_RULE = (
     "`sources` lists the external sources behind the findings you were given, each with an id (S1…), "
     "its URL and how it was read (opened or snippet). When the mission's constraints require citing sources, "
@@ -547,11 +552,15 @@ class ShapeAndDeterminism(Fixture):
 
     def test_the_not_passed_rule_is_the_last_rule_for_five_satellites_and_before_the_sources_rule_for_atlas(self):
         m = self.p12_york()
+        m.engine["search_limit"] = 6
         for satellite in SATELLITES:
             rules = build_context(m, satellite, False, [])["runtime_limits"]["rules"]
             self.assertEqual(rules.count(NOT_PASSED_RULE), 1)
             if satellite == "punk-05-atlas":
                 self.assertEqual(rules[-2:], [NOT_PASSED_RULE, SOURCES_RULE])
+                self.assertEqual(len(rules), 6)
+            elif satellite == "punk-04-pythagoras":
+                self.assertEqual(rules[-2:], [NOT_PASSED_RULE, SEARCH_RULE])
                 self.assertEqual(len(rules), 6)
             else:
                 self.assertEqual(len(rules), 5, satellite)
@@ -577,6 +586,64 @@ class ShapeAndDeterminism(Fixture):
         self.assertEqual(printed, build_context(m, "punk-06-york", False, []))
         self.assertEqual(printed["records_not_passed"], [R008])
         self.assertEqual(len(printed["apply_at_execution"]["points"]), 5)
+
+
+class SearchRule(Fixture):
+    def p12_york(self, **kwargs):
+        m = super().p12_york(**kwargs)
+        m.engine["search_limit"] = 6  # the limit of P12
+        return m
+
+    def rules(self, m, satellite):
+        return build_context(m, satellite, False, [])["runtime_limits"]["rules"]
+
+    def test_the_rule_is_the_last_one_and_only_in_pythagoras(self):
+        m = self.p12_york()
+        for satellite in SATELLITES:
+            rules = self.rules(m, satellite)
+            self.assertEqual(rules.count(SEARCH_RULE), 1 if satellite == "punk-04-pythagoras" else 0, satellite)
+        self.assertEqual(self.rules(m, "punk-04-pythagoras")[-1], SEARCH_RULE)
+
+    def test_the_other_five_contexts_equal_the_shared_rules_plus_their_own(self):
+        m = self.p12_york()
+        shared = punk_records.runtime_rules(m)
+        for satellite in SATELLITES:
+            if satellite == "punk-04-pythagoras":
+                self.assertEqual(self.rules(m, satellite), shared + [SEARCH_RULE])
+            elif satellite == "punk-05-atlas":
+                self.assertEqual(self.rules(m, satellite), shared + [SOURCES_RULE])
+            else:
+                self.assertEqual(self.rules(m, satellite), shared, satellite)
+
+    def test_the_shared_search_line_stays_for_all_six(self):
+        m = self.p12_york()
+        for satellite in SATELLITES:
+            self.assertIn("punk-04-pythagoras only: use at most 6 web searches.", self.rules(m, satellite))
+
+    def test_the_text_follows_the_limit_of_the_mission(self):
+        m = self.p12_york()
+        m.engine["search_limit"] = 4
+        rule = self.rules(m, "punk-04-pythagoras")[-1]
+        self.assertEqual(rule, SEARCH_RULE.replace("at most 6", "at most 4"))
+        m.engine["search_limit"] = 0
+        self.assertIn("at most 0 per research round", self.rules(m, "punk-04-pythagoras")[-1])
+        m.engine.pop("search_limit")
+        self.assertIn("at most 3 per research round", self.rules(m, "punk-04-pythagoras")[-1])
+
+    def test_determinism_and_the_hash_matches_the_file(self):
+        m = self.p12_york()
+        first = dump_json(build_context(m, "punk-04-pythagoras", False, []))
+        self.assertEqual(first, dump_json(build_context(m, "punk-04-pythagoras", False, [])))
+        context = build_context(m, "punk-04-pythagoras", False, [])
+        path, digest = write_context_file(m, "punk-04-pythagoras", context)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_no_other_key_changes(self):
+        m = self.p12_york()
+        ctx = build_context(m, "punk-04-pythagoras", False, [])
+        self.assertEqual(list(ctx), TOP_KEYS + ["selection"])
+        self.assertEqual(ctx["runtime_limits"]["web_searches"], 6)
 
 
 A = "https://a.example/x"
@@ -712,13 +779,14 @@ class SourcesIndex(Fixture):
         for satellite in SATELLITES:
             ctx = build_context(m, satellite, False, [])
             self.assertEqual("sources" in ctx, satellite == "punk-05-atlas", satellite)
-            if satellite != "punk-05-atlas":
+            if satellite not in ("punk-05-atlas", "punk-04-pythagoras"):
                 self.assertEqual(ctx["runtime_limits"]["rules"], [
                     f"Keep the content of each draft under about {m.draft_words} words.",
                     f"punk-04-pythagoras only: use at most {m.search_limit} web searches.",
                     "Your final response is only the JSON array of record drafts; before it, use your tools whenever your task needs them.",
                     "Output must be valid JSON: escape backslashes and double quotes inside strings.",
                     NOT_PASSED_RULE])
+            if satellite != "punk-05-atlas":
                 self.assertNotIn("S1", dump_json(ctx).decode("utf-8").replace("S/ ", ""))
 
     def test_atlas_without_sources_and_the_new_rule_has_the_shape_of_the_others(self):
