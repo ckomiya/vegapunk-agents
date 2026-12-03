@@ -136,10 +136,8 @@ def read_note_file(source: str, kind: str = "note") -> str:
     return text[:-1] if text.endswith("\n") else text
 
 
-def read_reason(args) -> str | None:
-    """The reason given by --reason or --reason-file (argparse allows at most one)."""
-    if args.reason_file is None:
-        return args.reason
+def read_reason(args) -> str:
+    """The reason read from --reason-file (the callers use it only when that option was given)."""
     return read_note_file(args.reason_file, "reason")
 
 
