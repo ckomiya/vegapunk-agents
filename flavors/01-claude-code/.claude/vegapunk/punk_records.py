@@ -324,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", action="append", metavar="PATH",
                    help="a deliverable file (repeat it for each file; all are checked as one set)")
     p.add_argument("--include-content-urls", action="store_true",
-                   help="also count the URLs written in the findings' content as their sources (for 0.1.0 missions)")
+                   help="also count the URLs written in the findings' content as their sources (for missions whose findings carry their URLs only there)")
     p.set_defaults(func=cmd_check_citations)
 
     p = sub.add_parser("report", parents=[common], help="write deliverable.md for a finished mission or a refusal or ops_not_ready pause")

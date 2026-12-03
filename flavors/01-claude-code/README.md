@@ -30,6 +30,16 @@ flowchart LR
 3. The engine saves the satellite's JSON drafts. `punk_records.py` validates them against the core schema, appends them to `punk-records.json`, emits `events.jsonl` and computes the next phase.
 4. Satellites never talk to each other and cannot spawn subagents (`disallowedTools: Agent`).
 
+### The satellite context
+
+The context of a satellite is the JSON file the script writes for it (see How it works). Since 0.4.0 it also carries:
+
+- `records_not_passed`: metadata only (id, author, type, iteration, phase and number of refs) of the records the satellite may read that were not passed to it, so it can tell an existing record from a dangling ref. Always present (`[]` if there are none). It never carries any part of a record's content.
+- `apply_at_execution` (punk-06-york only): `{"verdict": <id or null>, "points": [{"n": 1, "text": "…"}]}`, the points of the "Apply at execution" section of the last verdict, extracted by the script with a strict rule that returns an empty list when in doubt (a bold heading is not recognized). York answers them in the `## Apply at execution check` section of its `ops_log`.
+- `sources` (punk-05-atlas only): the distinct external URLs behind the findings in `records`, numbered S1, S2, … by first appearance, each with its access level (`opened` wins over `snippet`) and the ids of the findings that carry it; no titles and no source text. Always present (`[]` if there are none). Only `http(s)` locators up to 2 048 characters are listed.
+
+The rules in `runtime_limits.rules` grow by one constant sentence describing `records_not_passed` (all satellites) and, for Atlas only, one describing `sources`.
+
 ## Requirements
 
 | Item | Detail |
@@ -72,6 +82,11 @@ It waits for an explicit confirmation before `init`. Then:
 - **Stella's notes:** on request, the engine records a note mid-mission verbatim. The next satellite reads it. Not available at a `refusal` or `ops_not_ready` pause.
 - **Stella's flags:** on request, the engine records a `flag` on suspect records, in her words, at any point of an active mission, pauses included. The next verdict must decide it (`upheld` or `dismissed`); a flag with no later verdict appears in the final report.
 - **Timeline:** `python .claude/vegapunk/punk_records.py timeline --mission-dir <dir>` prints the mission history as chronological Markdown, one bullet per record (read-only, no LLM, writes nothing).
+- **Citation check:** `python .claude/vegapunk/punk_records.py check-citations --mission-dir <dir> --file <file>`
+
+  `check-citations` checks, read-only, that the deliverable files are traceable to the findings (rules R2, R3, R7 and R8 of `core/architecture.md`, "Citation traceability"). Pass each file with `--file`; all the files are checked as one set. It prints JSON `{"ok", "rules": {"R2": {"ok", "violations"}, …}, "coverage": {"cited_backed_urls", "available_locators"}}` and exits with code 1 when any rule fails. `coverage` is informative and has no threshold. The skill does not call it: run it after a mission, or from an evaluation script, on a mission whose constraints require citing sources.
+  - `--include-content-urls` also counts the URLs written in a finding's `content` as its sources, for missions whose findings carry their URLs only there. Like every other command, it rejects missions of schema 0.1.0.
+  - Known limits: a record id written inside a URL (for example `…/r-123`) is read as a citation of that record; a URL with an uppercase scheme counts; the check does not verify that every fact is cited.
 - **Abort:** possible at any time.
 - **Changes:** a change request is a new mission that references the old one.
 

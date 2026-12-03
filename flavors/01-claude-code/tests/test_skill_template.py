@@ -20,7 +20,7 @@ finally:
     sys.path.remove(str(CLAUDE_DIR / "vegapunk"))
 
 # Subcommands neither Stella nor the engine uses (read-only ones could be listed here).
-# check-citations: the skill text that uses it comes in B-3c; remove it from this set then.
+# check-citations: a post-hoc tool for people and evaluation scripts; the skill does not call it.
 UNUSED_SUBCOMMANDS: set[str] = {"check-citations"}
 
 

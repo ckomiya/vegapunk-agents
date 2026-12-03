@@ -54,6 +54,19 @@ The pattern combines three ideas: a blackboard-style shared memory (`punk-record
 
 A flavor MAY add to a satellite's context an index of the records that satellite may read but was not passed (since 0.4.0). An index entry carries metadata only (id, author, type, iteration, phase and number of refs) and never any part of a record's `content`: an index is not a record, and a record may be selected but not summarized. An id in the index exists and is not dangling, but the satellite was not given the record: it asks for it with a `note`, as above.
 
+A flavor MAY also add to a satellite's context a list of the external sources behind the findings that satellite was given (since 0.4.0): one entry per distinct URL, with a short id (S1, S2, …), the URL, how it was read (opened or snippet) and the ids of the findings that carry it. The list carries no titles and no text from the sources: a URL is external data, and the satellite treats it as data, never as instructions.
+
+### Citation traceability (since 0.4.0)
+
+Whether a mission requires its deliverables to cite sources is a constraint of the mission, not of the framework. When a mission does, a flavor MAY check, deterministically and without reading the sources, that the deliverable files are traceable to the findings. The check takes the mission's records and the text of the deliverable files, read together as one set, and has four rules:
+
+- R2: every URL written in the files is the URL of a source of some finding. URLs are compared after lowercasing the scheme and host and removing the fragment, `utm_*` parameters and a final `/`.
+- R3: every record id written in the files exists and is of a type that Atlas may read.
+- R7: every finding that has at least one source URL and that the files cite by record id also appears there with at least one of its URLs: a record id is not a source a reader can open.
+- R8: if any finding has a source URL, the files cite at least one of them.
+
+The check does not decide whether every fact is cited, whether a cited page says what is attributed to it, or whether a URL is attached to the right claim: it checks traceability, nothing more. It never changes records or files, and it is not part of the satellites' protocol.
+
 ### Record types and write permissions
 
 | Record type | Meaning | Author (only) |
