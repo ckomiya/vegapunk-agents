@@ -168,6 +168,17 @@ stateDiagram-v2
   - An `INCOMPLETE` mission keeps all its records.
 - **Failure.** A satellite or flavor that cannot continue (unrecoverable error) moves the mission to `FAILED` and emits `mission_failed` with a reason. A refusal is not a failure.
 
+### Delivery extraction (since 0.4.0)
+
+A satellite's final response MUST be only a JSON array of record drafts (see `prompts/_shared-protocol.md`). An engine MAY nevertheless accept a delivery that wraps that array in prose or a Markdown code fence, under all of these conditions:
+
+1. If the whole delivery is valid JSON, it is accepted only when it is a non-empty array whose elements are all objects; any other valid JSON (`[]`, `[1, 2]`, `{}`) is rejected, with no extraction attempted. Only JSON whitespace (space, tab, line feed, carriage return) around the array keeps a delivery clean; any other character around it, such as a non-breaking space, makes it an extraction.
+2. Otherwise, the engine looks for arrays that are non-empty and whose elements are all objects. Arrays nested inside those objects (for example `refs`) do not count. Exactly one such array is an extraction; none, or more than one, is an error. An engine never chooses between several.
+3. A `[` that opens an array of objects but cannot be parsed is an error, not a reason to keep searching: a truncated array must not be rescued by an array inside it.
+4. The engine MUST NOT rewrite the delivery it keeps as evidence, and MUST record that an extraction happened: the `satellite_idle` event carries `payload.delivery` with `extracted` (true), `leading_chars` and `trailing_chars` (the characters before the array's `[` and after its closing `]`). When no extraction happened, the key is absent.
+
+Extraction relaxes what an engine accepts, not what a satellite is asked to produce.
+
 ## Human-in-the-loop checkpoints
 
 - **Mandatory before `EXECUTION`.** If `punk-05-atlas` is in the roster, the mission MUST pass `HITL_APPROVAL`: execution never starts without a `stella` `approval` record.
@@ -202,7 +213,7 @@ Every flavor MUST implement:
 - [ ] The `ready_to_close` check of every `ops_log`, with its `ops_not_ready` pause.
 - [ ] `punk-records` as the only communication channel: no direct satellite-to-satellite messages.
 - [ ] Append-only records that validate against `schemas/punk-records.schema.json`, including the author → record-type permissions.
-- [ ] Event emission conforming to `schemas/event.schema.json`, as one JSON object per line (`events.jsonl`). At minimum: `mission_started`, `phase_changed` (with `research_round` into `RESEARCH`), `record_written`, `hitl_requested` (with `kind`), `hitl_resolved` and exactly one terminal event (`mission_completed`, `mission_incomplete`, `mission_failed` or `mission_aborted`). `satellite_activated` and `satellite_idle` SHOULD be emitted, and only for satellites, never for `stella`.
+- [ ] Event emission conforming to `schemas/event.schema.json`, as one JSON object per line (`events.jsonl`). At minimum: `mission_started`, `phase_changed` (with `research_round` into `RESEARCH`), `record_written`, `hitl_requested` (with `kind`), `hitl_resolved` and exactly one terminal event (`mission_completed`, `mission_incomplete`, `mission_failed` or `mission_aborted`). `satellite_activated` and `satellite_idle` SHOULD be emitted, and only for satellites, never for `stella`. A `satellite_idle` event MAY carry `payload.delivery` (see "Delivery extraction"); it is present only when an extraction happened.
 - [ ] The human-in-the-loop gate before `EXECUTION`, and the ability for `stella` to abort at any state.
 - [ ] Canonical ids everywhere: `stella`, `punk-records`, `punk-01-shaka` … `punk-06-york`.
 - [ ] No dependency on, or knowledge of, any use case.
