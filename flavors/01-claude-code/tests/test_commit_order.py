@@ -58,17 +58,22 @@ def draft(author, rtype, **extra):
     return d
 
 
-def digest_of(out, files) -> str:
-    """sha256 of the normalized output and of every file of the mission, as the clean run left them."""
-    return hashlib.sha256(json.dumps({"out": out, "files": files}, sort_keys=True).encode("utf-8")).hexdigest()
+def digests_of(out, files) -> dict:
+    """sha256 per component: the canonical output (key order included), and every file of the mission by its relative `/` path.
+
+    A dict, so that a failure names the component that differs instead of one opaque hash.
+    """
+    digests = {"output": hashlib.sha256(json.dumps(out).encode("utf-8")).hexdigest()}
+    digests.update({f"file:{name}": sha for name, sha in files.items()})
+    return digests
 
 
 class Scenario:
     """One command at the state its preparation leaves, with what a clean run must produce."""
 
-    def __init__(self, name, prepare, argv, context, counts, digest):
+    def __init__(self, name, prepare, argv, context, counts):
         self.name, self.prepare, self.argv, self.context = name, prepare, argv, context
-        self.counts, self.digest = counts, digest  # counts: (records, events, context files) after the command
+        self.counts = counts  # counts: (records, events, context files) after the command
 
 
 # -- preparations: each takes the test case, which gives `cli`, `init` and `draft_file` --------------------------
@@ -92,26 +97,151 @@ def prep_refusal(case):
         [draft(EDISON, "refusal", reason="missing_input", content="I cannot do this: input is missing.")]))
 
 
+# Expected digests per scenario, captured on the commit BEFORE the commit-order fix (B-5a), in canonical form.
+EXPECTED_DIGESTS = {
+    "init": {
+        "output":
+            "65c7f77ea48213089dc09bd0d557ef8fd281dd7f8db066c21e2b423e276363c5",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "03dc353e6aa1882ccef8e08fb41144520b424d37424dcc067803d6fa8738b248",
+        "file:punk-records.json":
+            "eb4c0ac4715c7056be6b3bf099d3b74e19ed45d242616dba4b1a3f562baf3661",
+    },
+    "append": {
+        "output":
+            "e6e97d936c7a6053a0e9b05b0718830d315ce386b4ffc329508982b8b8a9a668",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:contexts/02-punk-01-shaka.json":
+            "95759efbd7f3eb0b14ebfa5530c32329110702b257985c974826ce46200eeda4",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "599029a6529693a2cc076dab8f674d863740e2f2721c400200877a28a8d64f62",
+        "file:punk-records.json":
+            "b0dbe26dd5103c1c870e7714192629990a8b4808866d4fff33665965178f8ae4",
+    },
+    "note": {
+        "output":
+            "5066113690f37b6358d0a12fef97e903cd19f66a062f76fa792195e1d03f8ee9",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:contexts/02-punk-03-edison.json":
+            "d33f74cfb29d67b4f111a4a41b046bccba855d5577d573fdff3d00f6dcfaade5",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "3d80d9c9c5bd93e4cc9147fecbfec76ad347fba08ac1d6b3c11afd079e573c82",
+        "file:punk-records.json":
+            "c028142586930edafde90117361a3959ed2cc3f98d90f4b2a20e886b57a92ecb",
+    },
+    "flag": {
+        "output":
+            "6936170afc9b73de9439a5dfccbe0365b7dc1bdfb684f425431fec53027733fe",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:contexts/02-punk-03-edison.json":
+            "9a34660f229ccebccf049a4aed36485476e2f4fe60fa40f07d6d0e41d9adb788",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "8f62e8c56f749fb047004973634439f8efa68f443469d56ef45e89cd444ce734",
+        "file:punk-records.json":
+            "63626c519f2f6da479cf5f84fc145a493eb63adad3ab43f9c4be749eefe03931",
+    },
+    "approve": {
+        "output":
+            "cee50e26abc37593365e924556ef528ce9d569eb1b1032a26519610878e8b1aa",
+        "file:contexts/01-punk-03-edison.json":
+            "b568a9d48cffe382ee997e719f243426375459dbab5e40e71f6fc8d2e070c9e3",
+        "file:contexts/02-punk-01-shaka.json":
+            "4345c0c2db0ae614e6b070e198a69a125c565cb4593c7b122a290899261ef866",
+        "file:contexts/03-punk-05-atlas.json":
+            "35a1e449a39c3db14322bc8419e063be9fc911287cf85493a147dae90bb8cb7f",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "c1939d44cf5397f8b4246fefe361db142606781ed161355a1acbe6358621419d",
+        "file:punk-records.json":
+            "33251b22b68ba2cc3699ebe4eab4f146f991f04f1f5d66685235047252a2a13c",
+    },
+    "decide-reactivate": {
+        "output":
+            "d8bbfe85129624e14a2a857693abc92e5dbb50ae7ff5d641367c4521019377b7",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:contexts/02-punk-03-edison.json":
+            "68df92a02aef1a5b10b439d3f6f74bbf1ad201e71269a003da3df452a1c45299",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "6c1c7036634d02f00e047000828fd989a80534bd906ec795377c48319d3e2740",
+        "file:punk-records.json":
+            "721f90d7fcd3e4a55ade092bdae92060c92a8155faf51e21280d0c300e2d6add",
+    },
+    "decide-incomplete": {
+        "output":
+            "022ec3a7e05349d73efc83e37c0d3010d0f7bea45892371044ac6d70200d4408",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "aa85f0a1e3d94842ec1226cdb10cf76814793e5ac12e700eb3e922c712338a68",
+        "file:punk-records.json":
+            "82b916140ecca8a80c23f02e1f7b6a610382d868d20c77b4087b0750a2195f8c",
+    },
+    "abort": {
+        "output":
+            "943e65221cafc90635043b012b27e1a5cfa2a385295fee45e3057a457f02c78c",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "266124e4dd9ac758ab3f613301e9b7bbe442b97df0c08c47e3f4d201a3c3a60f",
+        "file:punk-records.json":
+            "04b0e8823a3ea692a441788cba1a96378aeb426f5b329c9daa163d87ca464f02",
+    },
+    "fail": {
+        "output":
+            "0d05dc74bf87b5c529737ced30bb5848dc432ceb37ee3d511d701ed32ec9647c",
+        "file:contexts/01-punk-03-edison.json":
+            "644126b16db21b473c6df83af321ebbad624ea649ba384c2c16ee7e3d45fe0b5",
+        "file:engine.json":
+            "b5fe9766cbe1fbefb45db76a29c3bfba1275cdc10c560518dd28a5dd74af3ef9",
+        "file:events.jsonl":
+            "ed81b53120e6bfbdf41b501efc0a3a965300737fbfb63c474caaa61240128711",
+        "file:punk-records.json":
+            "a0d033b8faa375165809a0d9b905a6bd0564a5787a0233f75c80d6fa4ae6c2d8",
+    },
+}
+
+
 # argv builders get the case and return the command line under test (the mission folder is added by the case)
 SCENARIOS = [
     Scenario("init", prep_none, lambda c: ["init", "--goal", "g", "--mode", "light", "--mission-id", MISSION_ID],
-             True, (1, 4, 1), "f11dc663188abc235ac8a56c8e33c33ea888ec23ed4213d524b74320e399b521"),
+             True, (1, 4, 1)),
     Scenario("append", prep_light, lambda c: ["append", "--draft-file", c.draft_file([draft(EDISON, "proposal")])],
-             True, (2, 8, 2), "06dc3105fda8b421bfd33ffac00d827900a4c23b1b00da9eec9aff17137b0c3a"),
+             True, (2, 8, 2)),
     Scenario("note", prep_light, lambda c: ["note", "--text", "A note."],
-             True, (2, 5, 2), "77d362c6def9bdd5617665f7262117df4da153c09dc7c07d632ef7080302840a"),
+             True, (2, 5, 2)),
     Scenario("flag", prep_light, lambda c: ["flag", "--text", "Suspect.", "--refs", "r-001"],
-             True, (2, 5, 2), "e35fdb1d47924511d48d83f7c938185ba9819dd9e2c7f5c6a8765ab256ec9b69"),
+             True, (2, 5, 2)),
     Scenario("approve", prep_atlas_verdict, lambda c: ["approve", "--note", "Go."],
-             True, (4, 16, 3), "0dfde753fe4fb8566b8c622ca519cf919351bab6d41e9ebdb08b7340248b3566"),
+             True, (4, 16, 3)),
     Scenario("decide-reactivate", prep_refusal, lambda c: ["decide", "--decision", "reactivate", "--note", "Try."],
-             True, (3, 10, 2), "80e83da01a76fb9033fc10e8c84d6055ad490002ddc650f9216d71918aaec3aa"),
+             True, (3, 10, 2)),
     Scenario("decide-incomplete", prep_refusal, lambda c: ["decide", "--decision", "incomplete", "--reason", "No."],
-             False, (2, 10, 1), "3838f2e9865a72b6d1d353574356bb17225736abdcdcfd3dbf40d6f8ae914701"),
+             False, (2, 10, 1)),
     Scenario("abort", prep_light, lambda c: ["abort", "--reason", "Stop."],
-             False, (1, 6, 1), "99846e295b83e231136cd79a6b80a2931ca4cc0bb129bf45f71f5feb6f055f25"),
+             False, (1, 6, 1)),
     Scenario("fail", prep_light, lambda c: ["fail", "--reason", "Broken."],
-             False, (1, 6, 1), "d5b9bf6810b4b50ff08952804c914859ea8d4ac4911239b84c11bf51d6986200"),
+             False, (1, 6, 1)),
 ]
 
 
@@ -153,9 +283,11 @@ class CommitOrderBase(unittest.TestCase):
                 for p in sorted(self.dir.rglob("*")) if p.is_file()}
 
     def normalized(self, value):
-        """The output with the mission folder replaced, so two folders compare."""
+        """The output in a form that does not depend on the system or on the folder: the mission folder is replaced
+        by a marker and the separators of a path under it are `/` (Windows prints a backslash, Linux a slash)."""
         if isinstance(value, str):
-            return value.replace(str(self.dir), "<DIR>")
+            value = value.replace(str(self.dir), "<DIR>")
+            return value.replace("\\", "/") if value.startswith("<DIR>") else value
         if isinstance(value, list):
             return [self.normalized(v) for v in value]
         if isinstance(value, dict):
@@ -282,7 +414,7 @@ class NormalPathTests(CommitOrderBase):
                 code, out, files = self.clean_run(scenario)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(self.counts(), scenario.counts)
-                self.assertEqual(digest_of(out, files), scenario.digest)
+                self.assertEqual(digests_of(out, files), EXPECTED_DIGESTS[scenario.name])
 
 
 if __name__ == "__main__":
