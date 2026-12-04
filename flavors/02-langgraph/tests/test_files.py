@@ -66,6 +66,9 @@ class Files(Base):
             ("a/nul", "reserved Windows name"),
             ("x.", "ends with a dot or a space"),
             ("x ", "ends with a dot or a space"),
+            ("informe.md:oculto", "a path component contains ':'"),
+            ("a/b:c/x", "a path component contains ':'"),
+            ("x::$DATA", "a path component contains ':'"),
             ("", "non-empty string"),
             (3, "non-empty string"),
         ]
@@ -86,6 +89,14 @@ class Files(Base):
     def test_absolute_inside_is_valid(self):
         (self.ws / "sub" / "a.txt").write_text("hi", encoding="utf-8")
         self.assertEqual(self.ok(self.ro, "read_file", path=str(self.ws / "sub" / "a.txt")), "hi")
+
+    @unittest.skipUnless(os.name == "nt", "drive letters are a Windows concept")
+    def test_absolute_with_drive_letter_is_valid(self):
+        (self.ws / "sub" / "a.txt").write_text("hi", encoding="utf-8")
+        path = str(self.ws / "sub" / "a.txt")
+        self.assertRegex(path, r"^[A-Za-z]:")
+        self.assertEqual(self.ok(self.ro, "read_file", path=path), "hi")
+        self.assertIn("contains ':'", self.err(self.ro, "read_file", path=path + ":hidden"))
 
     @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
     def test_symlink_escape_is_rejected(self):

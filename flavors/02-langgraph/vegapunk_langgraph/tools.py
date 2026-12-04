@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -154,9 +155,11 @@ def confine(path: object, workspace_root: Path, mission_dir: Path) -> Path:
 
     root = Path(workspace_root).resolve()
     candidate = Path(path)
-    for part in path.replace("\\", "/").split("/"):
+    for index, part in enumerate(path.replace("\\", "/").split("/")):
         if part in ("", ".", ".."):
             continue
+        if ":" in part and not (index == 0 and candidate.is_absolute() and re.fullmatch(r"[A-Za-z]:", part)):
+            raise reject("a path component contains ':'")
         if part != part.rstrip(" ."):
             raise reject("a path component ends with a dot or a space")
         if part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED:
