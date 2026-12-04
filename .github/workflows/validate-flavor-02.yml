@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: pip install -r flavors/02-langgraph/requirements.txt
+        run: pip install ./flavors/02-langgraph
       - name: Check generated runtime is up to date
         run: python flavors/02-langgraph/tools/generate_runtime.py --check
       - name: Run flavor 02 tests

@@ -32,3 +32,6 @@ Thumbs.db
 
 # Demo output (startup-validator)
 startup-validator-output/
+
+# Flavor 02 build output
+flavors/02-langgraph/build/
