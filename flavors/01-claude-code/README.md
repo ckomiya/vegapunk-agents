@@ -153,7 +153,7 @@ Tokens are reported. Costs in money depend on the price and model at the time an
 
 ### Measured runs
 
-P1 to P9 were made with v0.2.0; P10 and P11 with v0.3.0; P12 with v0.3.1.
+P1 to P9 were made with v0.2.0; P10 and P11 with v0.3.0; P12 with v0.3.1; P13 with the 0.4.0 additions and hooks active.
 
 Run on 2026-11-20 with Sonnet 5.5 for engine and satellites, the same goal in all three of the first runs (P1–P3), and human approval after the verdict. The engine's share of the cost uses API list prices with the exact 5m/1h cache split from the logs.
 
@@ -171,6 +171,7 @@ Run on 2026-11-20 with Sonnet 5.5 for engine and satellites, the same goal in al
 | P10 | full (2 of 3 iterations) | 13 (2 retries) | 55 | 6,808,741 | n/a / 62.1% |
 | P11 | full (1 of 3 iterations) | 10 (0 retries) | 50 | 5,699,992 | n/a / 64.8% |
 | P12 | full (2 of 3 iterations) | 12 (1 retry) | 47 | 6,313,756 | 82.3% / 56.8% |
+| P13 | full (3 of 3 iterations) | 13 (0 retries) | 50 | 7,055,516 | 82.0% / n/a |
 
 P5 to P9 used Sonnet 5.5 for the engine and the Sonnet satellites, Haiku 5.5 for Atlas and York, and the prices in `tools/pricing.yaml`. The token share of the engine was not recorded for them.
 
@@ -184,10 +185,13 @@ P5 to P9 used Sonnet 5.5 for the engine and the Sonnet satellites, Haiku 5.5 for
 | P10 | None | Atlas refused twice; Stella reactivated once with a note, then closed the mission as `incomplete` |
 | P11 | Yes (2 files) | Atlas refused once, then wrote them after Stella's note; York reported `ready_to_close: false` without opening the files; Stella chose `close` (`completed`) |
 | P12 | Yes (2 files) | First full-mode run to complete with both deliverables and no note from Stella: Atlas wrote both files on its first invocation, York opened both deliverables and reported `ready_to_close: true`; Stella's only action was the approval after the verdict. |
+| P13 | Yes (2 files) | Atlas wrote both files on its first invocation; York opened both and reported `ready_to_close: false` (figures mislabelled in `experiment-plan.md`); Stella approved and then chose `close` after the `ops_not_ready` pause (`completed`). |
 
 P9 is the first full-mode run that went end to end with the deliverables planned, written and checked. P10 and P11 were run on 2026-11-26 with the same goal as P5 and P7–P9 (the Startup Validator sample mission), in a sandbox project with a copy of `.claude/`, hooks disabled, Sonnet 5.5 for the engine and the reasoning satellites, Haiku 5.5 for Atlas and York, human approval after the verdict, `max_iterations` 3 and `research_rounds` 2. P12 was run on 2026-11-27 with v0.3.1, with the same goal as P5 and P7–P11 (the Startup Validator sample mission) and the same setup as P10 and P11 (sandbox copy of `.claude/`, hooks disabled, Sonnet 5.5 for the engine and the reasoning satellites, Haiku 5.5 for Atlas and York, `max_iterations` 3, `research_rounds` 2), with the engine started with `--permission-mode auto`. It used 2 of 3 iterations.
 
 **P12 against its pre-set criterion.** Criteria were fixed before the run. Points 1–4 passed (mission completed; Atlas wrote both files on its first invocation without a note; York opened both deliverables and returned a valid `ops_log`; Stella only approved). Point 5, 'no satellite uses up its retry', was worded ambiguously: Pythagoras had one draft rejected for an unknown field and its single retry was accepted, without reaching Stella. Read strictly, point 5 does not pass. Notable findings: York's check was shallow (it missed that one 'Apply at execution' item was only partly applied and described stop rules that are not in the plan); Pythagoras ran 7 web searches in its second research round against the mission's limit of 6 per round, which nothing enforces; the deliverables cite record ids rather than URLs, so a reader of the files cannot open the sources.
+
+**P13 against its pre-set criterion.** P13 was run on 2026-12-03 with the 0.4.0 additions and the hooks active, in Full mode, on the Pro plan, with the sample mission, `max_iterations` 3, `research_rounds` 2, a limit of 6 searches per round, Haiku 5.5 for Atlas and York and Sonnet 5.5 for the other satellites. The 8-point criterion was fixed before the run and measured with a script and with a second, independent method; both agree: 8 of 8 points pass. (1) The mission ended `completed`. (2) Atlas wrote both files on its first invocation and wrote nothing else. (3) York opened both deliverables and returned a valid `ops_log`. (4) The only human actions were the approval and the `ops_not_ready` decision (`close`). (5) All 13 appends were accepted, with no retries. (6) Searches per round (used / attempted / denied) were 6/6/0 in both rounds, with no WebFetch. (7) The citation rules R1–R4 had no violations and coverage was 23 of 23 (P12: 3 of 26 and 8 violations). (8) York answered all 6 items of its apply-at-execution list (not measurable in P12). The run used 3 iterations, 4 critique rounds (P12: 2) and 13 invocations, and 7,055,516 tokens (+11.7% against P12), 5,787,237 of them in the engine; the increase comes mostly from the 4 critique rounds instead of 2. Limits: it is a single run; the effect of each addition, and of the hooks, cannot be separated; the guard's rejection was not observed (denied was 0); "completed" does not mean deliverables without defects: York flagged `ready_to_close: false` because of mislabelled figures in `experiment-plan.md` (429/100 and 429/1,500), and the mission was closed by a human `close` decision; York also cited a "How to verify" step that exists only in one record (r-025, written by Atlas), not in either deliverable; the criterion measures that York answers, not that it is right; and the sources were read as excerpts.
 
 Each configuration was measured with few runs, without enough repetition to estimate variance, and P1 to P3 used a single goal, so treat these as orders of magnitude. P1 ran with failing user-level hooks enabled; P2 and P3 ran with hooks disabled, so part of the P1 → P3 difference may come from that and not from the engine changes.
 
