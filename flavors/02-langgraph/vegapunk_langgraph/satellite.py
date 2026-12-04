@@ -28,6 +28,14 @@ def _core(runtime_dir: Path) -> SimpleNamespace:
     path = str(Path(runtime_dir).resolve())
     if path not in sys.path:
         sys.path.insert(0, path)
+    loaded = importlib.import_module("punk_core")
+    root = Path(runtime_dir).resolve()
+    where = Path(loaded.__file__).resolve()
+    if root not in where.parents:
+        raise RuntimeError(
+            f"punk_core was imported from {where}, which is not inside the runtime directory {root}; "
+            "a different Punk Records package is already loaded in this process"
+        )
     names = {
         "actions": "punk_core.actions",
         "views": "punk_core.views",
