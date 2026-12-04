@@ -1,0 +1,127 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Christian Gonzales Komiya -->
+
+# Changelog
+
+All notable changes to this project are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+While the version is below 1.0, the repository and the specification (`core/`) share one version number. The Punk Records schema has its own number (`schema_version`); the current one is 0.3.0.
+
+## [0.4.0] - Unreleased
+
+The release date is set in the release commit. Specification 0.4.0; the schema stays at 0.3.0, so missions created with 0.3.0 and 0.3.1 remain readable.
+
+### Added
+
+- **Delivery extraction.** A satellite that wraps its final JSON in prose or a code fence is now accepted when the text contains exactly one JSON array of record drafts. The extraction is recorded in the `satellite_idle` event as `payload.delivery`. With no array, several arrays or an unparseable one, the draft is still rejected and the engine retries once. (`0221189`, docs `b4398f7`)
+- **Records index and York's checklist.** Every context carries `records_not_passed`, an index of the records that were not passed to that satellite. York's context also carries `apply_at_execution`, the points taken from the verdict that it must answer. (`f60664c`, prompt update `a7e1d3c`)
+- **Source list and citation check.** Atlas receives a `sources` list in its context, and a new `check-citations` command checks the deliverables against it with rules R1–R4. `--include-content-urls` also counts URLs written in a finding's `content`. (`3b44b06`, docs `43e3003`)
+- **Per-round search budget.** A `PreToolUse` hook on `punk-04-pythagoras` refuses every WebSearch beyond the mission's `search_limit`. The guard claims one slot per search in a ledger kept for each research round, and `append` reads that ledger and records the usage in `satellite_idle` (`payload.searches`: `limit`, `used`, `denied`; an absent key means not measured). (`77fea4d`, `30eb93b`, docs `270f67f`)
+  - The guard only acts if Claude Code runs hooks: the project folder must be trusted, and `disableAllHooks`, `--bare` and `allowManagedHooksOnly` switch it off. Then there is no limit and no warning; the signal is a missing `payload.searches`.
+  - Requirements: the guard needs `python` on the PATH and `jsonschema` installed; on Windows Claude Code runs it in Git Bash.
+  - It is a budget guard, not a security boundary: on an internal failure it allows the search and logs the failure.
+  - WebFetch does not count against the budget and is not limited. (`963b859`)
+- A "Try it" section in the README. (`7c55d0a`)
+
+### Changed
+
+- The specification is now at version 0.4.0 (`core/architecture.md` and the flavor 01 README). The Punk Records schema does not change and stays at 0.3.0. (`963b859`)
+- The citation rules are named R1, R2, R3 and R4 everywhere: keys, command output, code and docs. (`598377d`)
+- The reusable Punk Records code now lives in one shared package, `flavors/_shared/punk_core/`. The copy inside flavor 01 is generated from it and checked for drift by `generate_agents.py --check`; `punk_records.py` is only the CLI adapter. Behavior is unchanged; the move was done in small steps, each pinned by characterization tests. See `docs/refactoring-a3.md`. (`047048e` and the commits that follow it, `0d4c99b`)
+
+### Fixed
+
+- Drafts with non-finite numbers (`NaN`, `Infinity`) are refused, and note files with a leading byte-order mark (BOM) are read correctly. (`e443d99`)
+- The next step and the context are computed before the mission is saved, so a failure leaves the mission untouched; the test of the normal path no longer depends on the system. (`cc631fd`, `09023d8`)
+- Invalid modes, invalid decisions, empty flag references and unknown pause types are rejected. (`3e58cb0`)
+- `--mission-id` must be a single folder name. Before, an absolute path or one with `..` could read and modify a mission in another folder. (`2be2aa6`)
+- Punk Records errors no longer name CLI options. (`2c5dda4`)
+- `punk_records.py` adds its own folder to `sys.path` when the interpreter has not, so it can import `punk_core` under `python -P` and with `PYTHONSAFEPATH`. (`1a7e508`)
+
+### Verification
+
+What was checked, and what it does not show:
+
+- **Unit tests** cover each addition above, including the search guard, the budget ledger, the delivery extraction, the citation rules and the specification version.
+- **A smoke test with a real model**, for the search budget only: the hook ran in the subagent, the ledger counted exactly the searches attempted, and `payload.searches` balanced. The refusal path was not exercised with a real model (the model kept to the limit).
+- **One complete real run** (P13; Full mode, all roles) with the 0.4.0 additions and the hooks active. It met eight criteria fixed in advance: the mission completed; both deliverable files were written on the first attempt; York opened both and returned a valid ops log; the only human actions were the approval and the closing decision; no satellite failed after its retry; the search budget balanced (used plus denied equals attempted) in both rounds; citation rules R1–R4 passed; and every apply-at-execution item was answered. Details are in the flavor 01 README, section "Measured runs".
+
+Limits:
+
+- It is a single run.
+- The effect of each addition, and of the hooks, cannot be separated.
+- The guard's rejection of a search was not observed: no search was denied in the run.
+- A `completed` mission does not mean deliverables without defects. In P13 York flagged the deliverables as not ready (mislabelled figures) and a human closed the mission.
+- The criteria measure that the chain works, not the quality of the content.
+- Flags, the flag gate, and an `ops_not_ready` pause that ends in `incomplete` have only unit tests, not a real run.
+
+## [0.3.1] - 2026-11-27
+
+Specification 0.3.1; `schema_version` stays `"0.3.0"`.
+
+### Changed
+
+- The JSON output contract now covers only the final response: satellites use their tools first and answer with the JSON array last. The change is in the shared protocol, the engine's fixed invocation text and the runtime rules. Before it, Atlas and York could read "answer with only the JSON array" as a ban on using tools.
+
+### Fixed
+
+- `EngineError` keeps a string message intact.
+- Documentation fixes: demo README note, iteration cost wording, the P4 row, the spelling of `research_rounds`, and the prompts README.
+
+### Verification
+
+- An isolated test with frozen contexts from run P11, with criteria fixed in advance: York passed (0/5 before, 4/5 after); Atlas did not pass (2/5 before and after in the first 5 attempts) and its improvement over 15 attempts (9/15 to 12/15) is not demonstrated. After the change Atlas wrote both files in 15/15 attempts and York opened both deliverables in 5/5; these two points were looked at after the results and were not pre-set criteria. A smoke run in Standard mode completed with no retries. The samples are small, and the test judged whether files were written and drafts were valid, not the quality of the files.
+- Known limitation: a satellite can still wrap its final JSON in prose or a code fence, and the engine then retries once (addressed in 0.4.0).
+
+## [0.3.0] - 2026-11-26
+
+Specification 0.3.0 and schema 0.3.0.
+
+### Added
+
+- **Refusals.** A satellite can decline a task with a `refusal` record (`capability_mismatch`, `missing_input` or `constraint_conflict`). The mission pauses and Stella decides: reactivate once per satellite per phase entry, close as `incomplete` with a reason, or abort.
+- **Operations pause.** If York's `ops_log` says `ready_to_close: false`, the mission pauses with `ops_not_ready`.
+- **Flags and flag gate.** Any author can flag suspect records, and a verdict that leaves an earlier flag undecided is rejected.
+- **Provenance.** Every finding states `provenance` (`external`, `internal` or `unsourced`), its `sources` and its `gaps`. An `unsourced` finding is not evidence.
+- **Research rounds.** `research_rounds` (default 1) is independent from `max_iterations`; a second round happens only if a finding declares `gaps`.
+- **`incomplete`**, a terminal state reachable only by Stella's decision, recorded with her reason (`--reason-file`).
+
+### Changed
+
+- Breaking: missions created with 0.2.0 (`schema_version "0.1.0"`) are not read by 0.3.0. There is no migration; start a new mission.
+
+### Verification
+
+- Two real full-mode runs of the Startup Validator demo (P10 and P11) on 2026-11-26 showed the refusal pause and reactivation, a second refusal, `incomplete` with a reason, two research rounds, provenance with `opened` sources and the `ops_not_ready` pause. Flags, the flag gate, `ops_not_ready` ending in `incomplete` and `ready_to_close: true` were covered by unit tests only.
+- Known limitation: Atlas and York read the "only the JSON array" instruction as a ban on writing or opening files (fixed in 0.3.1).
+
+## [0.2.0] - 2026-11-24
+
+First release of flavor 01 (Claude Code native). Specification 0.2.0; `schema_version` is `"0.1.0"`.
+
+### Added
+
+- A deterministic Punk Records engine script, the `/vegapunk` engine skill and subagents generated from the core prompts.
+- Selective context for satellites, passed by file so the engine cannot alter it.
+- Stella's notes during a mission, a timeline view, and York's `ops_log` in the deliverable.
+- A `sources` command, with the external sources shown at the approval checkpoint (memory-poisoning defenses 1 and 5).
+- `measure_mission.py` for per-call token and cost statistics, and the Startup Validator demo definition.
+
+### Changed
+
+- Plans must cover every deliverable, and "Apply at execution" items are explicit; Shaka does not approve an incomplete plan.
+
+### Verification
+
+- Measured runs P1 to P9, described in the flavor 01 README, section "Measured runs".
+
+## [0.1.0] - 2026-11-19
+
+First release: the core specification (`schema_version` `"0.1.0"`).
+
+### Added
+
+- The architecture and protocol (`core/architecture.md`), the Punk Records description and the JSON schemas for records and events, with examples.
+- Canonical system prompts for Stella and the six satellites.
+- A core validator (`core/tools/validate_core.py`) and a GitHub Actions workflow that runs it.
+- Apache-2.0 license, `NOTICE` and `CITATION.cff`.
