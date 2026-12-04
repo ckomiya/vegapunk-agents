@@ -3,6 +3,7 @@
 """Per-satellite model configuration: defaults, precedence, errors, TOML."""
 from __future__ import annotations
 
+import codecs
 import json
 import tempfile
 import unittest
@@ -146,6 +147,13 @@ class TomlFile(unittest.TestCase):
         out = load_models_file(path)
         self.assertEqual(out["punk-05-atlas"], HAIKU)
         self.assertEqual(out["punk-01-shaka"], "openai:gpt-x")
+
+    def test_utf8_bom_is_accepted(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "models.toml"
+        path.write_bytes(codecs.BOM_UTF8 + b"[models]" + bytes([10]) + b'default = "openai:gpt-x"' + bytes([10]))
+        self.assertEqual(load_models_file(path)["punk-01-shaka"], "openai:gpt-x")
 
     def test_empty_models_table_gives_defaults(self):
         self.assertEqual(load_models_file(self.write("[models]\n")), DEFAULT_MODELS)

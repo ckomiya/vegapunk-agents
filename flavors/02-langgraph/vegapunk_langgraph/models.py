@@ -7,6 +7,7 @@ and resolves them; it does not import LangChain or instantiate any model.
 """
 from __future__ import annotations
 
+import codecs
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -82,8 +83,10 @@ def load_models_file(path: str | Path) -> dict[str, str]:
 
     Keys: optional ``default`` plus one key per satellite id.
     """
-    with open(path, "rb") as fh:
-        data = tomllib.load(fh)
+    raw = Path(path).read_bytes()
+    if raw.startswith(codecs.BOM_UTF8):  # a UTF-8 BOM (e.g. from Windows editors) is not valid TOML
+        raw = raw[3:]
+    data = tomllib.loads(raw.decode("utf-8"))
     for key in data:
         if key != "models":
             raise ValueError(f"unknown top-level key {key!r}")

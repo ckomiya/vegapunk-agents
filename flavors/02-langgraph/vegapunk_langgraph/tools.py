@@ -44,17 +44,25 @@ SPEC = ToolSpec(
 )
 
 
+_SEARCH_ATTEMPTS = 3
+
+
 def default_search(query: str, max_results: int) -> list[dict]:
     """Production search through ``ddgs``; imported here so importing this module never loads it."""
     from ddgs import DDGS
     from ddgs.exceptions import DDGSException
 
-    try:
-        rows = DDGS().text(query, max_results=max_results)
-    except DDGSException as exc:
-        if str(exc) == "No results found.":
-            return []
-        raise
+    rows: list = []
+    for attempt in range(_SEARCH_ATTEMPTS):
+        try:
+            rows = DDGS().text(query, max_results=max_results)
+            break
+        except DDGSException as exc:
+            if str(exc) != "No results found.":
+                raise
+            # ddgs sometimes answers "no results" for a valid query: retry at once (not a budget slot)
+            if attempt == _SEARCH_ATTEMPTS - 1:
+                return []
     return [
         {"title": r.get("title", ""), "href": r.get("href", ""), "body": r.get("body", "")}
         for r in rows

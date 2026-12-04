@@ -226,6 +226,23 @@ class Files(Base):
             with self.assertRaises(RuntimeError):
                 default_search("q", 3)
 
+    def test_default_search_retries_no_results(self):
+        from ddgs.exceptions import DDGSException
+        import ddgs.ddgs as inner
+
+        empty = DDGSException("No results found.")
+        row = {"title": "t", "href": "h", "body": "b"}
+        with mock.patch.object(inner.DDGS, "text", side_effect=[empty, empty, [row]]) as m:
+            self.assertEqual(default_search("q", 3), [row])
+            self.assertEqual(m.call_count, 3)
+        with mock.patch.object(inner.DDGS, "text", side_effect=[empty, empty, empty]) as m:
+            self.assertEqual(default_search("q", 3), [])
+            self.assertEqual(m.call_count, 3)
+        with mock.patch.object(inner.DDGS, "text", side_effect=RuntimeError("boom")) as m:
+            with self.assertRaises(RuntimeError):
+                default_search("q", 3)
+            self.assertEqual(m.call_count, 1)
+
     # --- integration -------------------------------------------------------------------------
     def test_full_mission_atlas_writes_york_reads(self):
         d = self.mission("full")
