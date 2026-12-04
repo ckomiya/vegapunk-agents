@@ -5,6 +5,12 @@
 The graph holds no phase logic. A single ``route`` re-reads ``mission_status`` from disk and
 translates ``next`` into a node name; ``punk_core`` decides everything else. The ``stella`` node
 pauses with ``interrupt`` and applies the human decision through ``punk_core``.
+
+A satellite whose two attempts were both rejected does not raise: the node records an
+``engine_pause`` of kind ``satellite_failed`` in the graph state and ``route`` sends it to ``stella``,
+who may ``retry`` (the same satellite runs again, as the disk says) or ``abort``. As in flavor 01
+this pause writes no event and no record: it lives only in the graph state, so if the process dies
+the satellite is invoked again on resume.
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ RECURSION_LIMIT = 200  # explicit; a whole full-mode mission is far below this
 class State(TypedDict):
     mission_dir: str
     stella_error: str | None
+    engine_pause: dict | None  # {"kind": "satellite_failed", "actor", "errors"} or None
 
 
 def _satellite_ids(runtime_dir: Path) -> list[str]:
@@ -44,11 +51,16 @@ def build_graph(models: dict[str, ChatModel], runtime_dir: Path, checkpointer: A
     if unknown:
         raise ValueError(f"models given for unknown satellites: {unknown}")
 
-    def next_of(state: State) -> dict:
+    def status_of(state: State) -> dict:
         core = _core(runtime_dir)
-        return core.views.mission_status(Path(state["mission_dir"]), runtime_dir=runtime_dir)["next"]
+        return core.views.mission_status(Path(state["mission_dir"]), runtime_dir=runtime_dir)
+
+    def next_of(state: State) -> dict:
+        return status_of(state)["next"]
 
     def route(state: State) -> str:
+        if state.get("engine_pause") is not None:
+            return STELLA
         info = next_of(state)
         action = info["action"]
         if action == "invoke_satellite":
@@ -64,12 +76,38 @@ def build_graph(models: dict[str, ChatModel], runtime_dir: Path, checkpointer: A
         def node(state: State) -> dict:
             result = run_satellite(Path(state["mission_dir"]), models[sid], runtime_dir)
             if result.get("failed"):
-                raise RuntimeError(f"{sid} failed twice; its drafts were rejected: {result['errors']}")
-            return {"stella_error": None}
+                pause = {"kind": "satellite_failed", "actor": result["actor"], "errors": list(result["errors"])}
+                return {"stella_error": None, "engine_pause": pause}
+            return {"stella_error": None, "engine_pause": None}
 
         return node
 
+    def engine_pause_node(state: State, pause: dict) -> dict:
+        decisions = ["retry", "abort"]
+        resume = interrupt(
+            {
+                "kind": "satellite_failed", "decisions": decisions, "actor": pause["actor"],
+                "errors": list(pause["errors"]), "phase": status_of(state)["phase"],
+                "error": state.get("stella_error"),
+            }
+        )
+        decision = resume.get("decision") if isinstance(resume, dict) else None
+        if decision not in decisions:
+            return {"stella_error": f"decision {decision!r} is not allowed here; valid: {', '.join(decisions)}"}
+        if decision == "retry":
+            return {"stella_error": None, "engine_pause": None}
+        core = _core(runtime_dir)
+        try:
+            core.actions.abort_mission(
+                Path(state["mission_dir"]), runtime_dir=runtime_dir, reason=resume.get("reason") or "", reject_blank=True
+            )
+        except core.protocol.EngineError as exc:
+            return {"stella_error": "; ".join(exc.errors)}
+        return {"stella_error": None, "engine_pause": None}
+
     def stella(state: State) -> dict:
+        if state.get("engine_pause") is not None:
+            return engine_pause_node(state, state["engine_pause"])
         info = next_of(state)  # read-only: nothing with effects before the interrupt
         if info["action"] != "await_hitl":
             raise RuntimeError(f"stella node reached without a pending pause (next: {info})")
@@ -108,7 +146,9 @@ def build_graph(models: dict[str, ChatModel], runtime_dir: Path, checkpointer: A
     builder.add_conditional_edges(START, route, targets)
     for name in [*satellites, STELLA]:
         builder.add_conditional_edges(name, route, targets)
-    return builder.compile(checkpointer=checkpointer)
+    compiled = builder.compile(checkpointer=checkpointer)
+    compiled.vegapunk_runtime_dir = runtime_dir  # lets ``start``/``resume`` read the terminal status via punk_core
+    return compiled
 
 
 def _run(graph, graph_input: Any, thread_id: str, trace: list[str] | None) -> dict:
@@ -121,9 +161,10 @@ def _run(graph, graph_input: Any, thread_id: str, trace: list[str] | None) -> di
                 trace.append(name)
     if payload is not None:
         return {"interrupt": payload}
+    runtime_dir = graph.vegapunk_runtime_dir
     state = graph.get_state(_config(thread_id)).values
-    doc = json.loads((Path(state["mission_dir"]) / "punk-records.json").read_text(encoding="utf-8"))
-    return {"terminal": doc["state"]["status"]}
+    status = _core(runtime_dir).views.mission_status(Path(state["mission_dir"]), runtime_dir=runtime_dir)
+    return {"terminal": status["status"]}
 
 
 def start(graph, mission_dir: Path | str, thread_id: str, *, trace: list[str] | None = None) -> dict:
@@ -131,7 +172,7 @@ def start(graph, mission_dir: Path | str, thread_id: str, *, trace: list[str] | 
 
     ``trace``, if given, receives the names of the nodes that ran, in order.
     """
-    return _run(graph, {"mission_dir": str(mission_dir), "stella_error": None}, thread_id, trace)
+    return _run(graph, {"mission_dir": str(mission_dir), "stella_error": None, "engine_pause": None}, thread_id, trace)
 
 
 def resume(graph, thread_id: str, decision: dict, *, trace: list[str] | None = None) -> dict:

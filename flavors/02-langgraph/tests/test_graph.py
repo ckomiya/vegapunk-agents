@@ -219,13 +219,51 @@ class Errors(Base):
         with self.assertRaises(ValueError):
             build_graph({"punk-99-nobody": FakeModel([])}, RUNTIME_DIR, InMemorySaver())
 
-    def test_double_failure_raises_and_changes_nothing(self):
+    def test_double_failure_pauses_with_satellite_failed_then_retry_runs_it_again(self):
+        directory = self.mission("light")
+        before = self.state_bytes(directory)
+        graph = self.graph({EDISON: ["nope", "still nope", PROPOSAL_D], SHAKA: [VERDICT]})
+        trace: list[str] = []
+        first = start(graph, directory, "t", trace=trace)
+        self.assertEqual(trace, [EDISON])
+        errors = first["interrupt"]["errors"]
+        self.assertTrue(errors and all(isinstance(e, str) for e in errors))
+        self.assertEqual(first, {"interrupt": {
+            "kind": "satellite_failed", "decisions": ["retry", "abort"], "actor": EDISON,
+            "errors": errors, "phase": "IDEATION", "error": None,
+        }})
+        self.assertEqual(self.state_bytes(directory), before)  # the pause writes no event and no record
+        trace.clear()
+        self.assertEqual(resume(graph, "t", {"decision": "retry"}, trace=trace), {"terminal": "completed"})
+        self.assertEqual(trace, ["stella", EDISON, SHAKA])
+        self.assertEqual(len(self.models[EDISON].calls), 3)
+        self.assertIsNone(graph.get_state({"configurable": {"thread_id": "t"}}).values["engine_pause"])
+
+    def test_satellite_failed_abort_without_reason_is_an_error_and_changes_nothing(self):
         directory = self.mission("light")
         before = self.state_bytes(directory)
         graph = self.graph({EDISON: ["nope", "still nope"]})
-        with self.assertRaisesRegex(RuntimeError, "punk-03-edison failed twice"):
-            start(graph, directory, "t")
-        self.assertEqual(self.state_bytes(directory), before)
+        first = start(graph, directory, "t")["interrupt"]
+        for bad in ({"decision": "abort"}, {"decision": "abort", "reason": "  "}):
+            again = resume(graph, "t", bad)["interrupt"]
+            self.assertEqual(again["kind"], "satellite_failed")
+            self.assertIn("reason", again["error"])
+            self.assertEqual(self.state_bytes(directory), before)
+        again = resume(graph, "t", {"decision": "close"})["interrupt"]
+        self.assertEqual(again["error"], "decision 'close' is not allowed here; valid: retry, abort")
+        self.assertEqual({**again, "error": None}, first)
+
+    def test_satellite_failed_abort_with_reason_aborts_with_that_reason(self):
+        directory = self.mission("light")
+        graph = self.graph({EDISON: ["nope", "still nope"]})
+        start(graph, directory, "t")
+        self.assertEqual(resume(graph, "t", {"decision": "abort", "reason": "Giving up."}), {"terminal": "aborted"})
+        doc = json.loads((directory / "punk-records.json").read_bytes())
+        self.assertEqual(doc["state"]["status"], "aborted")
+        last = json.loads((directory / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(last["payload"]["reason"], "Giving up.")
+        self.assertEqual(self.events(directory)[-1], "mission_aborted")
+        self.assertEqual(len(self.models[EDISON].calls), 2)
 
     def test_f6_punk_core_must_come_from_the_runtime_dir(self):
         _core(RUNTIME_DIR)
