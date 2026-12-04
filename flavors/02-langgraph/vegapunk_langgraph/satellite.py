@@ -51,12 +51,18 @@ def _core(runtime_dir: Path) -> SimpleNamespace:
     return SimpleNamespace(**{k: importlib.import_module(v) for k, v in names.items()})
 
 
+def _used(mission_dir: Path, number: int, actor: str) -> bool:
+    """A context is used once a draft or a tool trace exists for it (a crash mid-invocation leaves a trace)."""
+    name = f"{number:02d}-{actor}"
+    return (mission_dir / "drafts" / f"{name}.json").exists() or (mission_dir / "tools" / f"{name}.jsonl").exists()
+
+
 def _context_for(core: SimpleNamespace, mission_dir: Path, runtime_dir: Path, next_info: dict) -> tuple[Path, str]:
     """(context file, its NN). Reuses the file the last action wrote if it is this actor's and unchanged.
 
     ``mission_status`` does not write a context, so ``next`` has no ``context_file``: the file written
     by the previous ``init``/``append`` is found on disk. If it is missing, stale or already used by a
-    draft, a new one is written (never overwriting), which keeps NN in step with flavor 01.
+    draft or a tool trace, a new one is written (never overwriting), which keeps NN in step with flavor 01.
     """
     actor = next_info["actor"]
     m, _, _ = core.mission.load_mission(mission_dir, runtime_dir)
@@ -71,7 +77,7 @@ def _context_for(core: SimpleNamespace, mission_dir: Path, runtime_dir: Path, ne
                 found.append((int(hit[1]), hit[2], p))
     if found:
         number, who, path = max(found)
-        if who == actor and path.read_bytes() == data and not (mission_dir / "drafts" / f"{number:02d}-{actor}.json").exists():
+        if who == actor and path.read_bytes() == data and not _used(mission_dir, number, actor):
             return path, f"{number:02d}"
     path, _ = core.context.write_context_file(m, actor, context)
     return path, path.name.split("-", 1)[0]

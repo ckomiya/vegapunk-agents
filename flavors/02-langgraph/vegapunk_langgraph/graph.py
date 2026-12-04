@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from vegapunk_langgraph.model_api import ChatModel, Toolbox
-from vegapunk_langgraph.satellite import _core, run_satellite
+from vegapunk_langgraph.satellite import MAX_TOOL_ROUNDS, _core, run_satellite
 
 STELLA = "stella"
 RECURSION_LIMIT = 200  # explicit; a whole full-mode mission is far below this
@@ -58,6 +58,10 @@ def build_graph(
     unknown_tb = sorted(set(toolboxes) - set(satellites))
     if unknown_tb:
         raise ValueError(f"toolboxes given for unknown satellites: {unknown_tb}")
+
+    no_tools = sorted(sid for sid in toolboxes if MAX_TOOL_ROUNDS.get(sid, 0) <= 0)
+    if no_tools:
+        raise ValueError(f"toolboxes given for satellites that have no tool rounds: {no_tools}")
 
     def status_of(state: State) -> dict:
         core = _core(runtime_dir)
