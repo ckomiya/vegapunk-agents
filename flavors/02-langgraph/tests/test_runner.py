@@ -56,11 +56,13 @@ class Runner(Base):
         self.assertEqual(idle[0]["payload"]["searches"]["used"], 1)
 
     def test_default_runtime_dir_is_the_package_runtime(self):
-        self.assertEqual(default_runtime_dir().resolve(), RUNTIME_DIR.resolve())
+        import vegapunk_langgraph
+        package_runtime = Path(vegapunk_langgraph.__file__).resolve().parent / "runtime"
+        self.assertEqual(default_runtime_dir().resolve(), package_runtime)
         self.assertIn("roles.json", {p.name for p in default_runtime_dir().iterdir()})
         d = create_mission(self.tmp / "m", goal=GOAL, mode="light", mission_id=MISSION_ID)
         runner = MissionRunner(d, workspace_root=self.tmp, models={})
-        self.assertEqual(runner.runtime_dir.resolve(), RUNTIME_DIR.resolve())
+        self.assertEqual(runner.runtime_dir.resolve(), package_runtime)
         self.assertEqual(runner.status()["next"]["actor"], EDISON)
 
     def test_default_toolboxes_are_built(self):

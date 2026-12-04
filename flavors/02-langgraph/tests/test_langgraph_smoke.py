@@ -12,7 +12,7 @@ from unittest import mock
 
 from langgraph.graph import END, START, StateGraph
 
-from _common import RUNTIME_DIR, load_generator
+from _common import REPO_RUNTIME_DIR as RUNTIME_DIR, load_generator
 
 
 class State(TypedDict):

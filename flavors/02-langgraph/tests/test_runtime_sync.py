@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 from _common import (
-    FLAVOR_01_RUNTIME, FLAVOR_DIR, GENERATOR, PROMPTS_DIR, RUNTIME_DIR, SCHEMAS_DIR,
+    FLAVOR_01_RUNTIME, FLAVOR_DIR, GENERATOR, PROMPTS_DIR, REPO_RUNTIME_DIR as RUNTIME_DIR, SCHEMAS_DIR,
     SHARED_CORE_DIR, load_generator, names,
 )
 

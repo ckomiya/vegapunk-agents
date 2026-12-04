@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import unittest
 
-from _common import FLAVOR_DIR, RUNTIME_DIR
+from _common import FLAVOR_DIR, REPO_RUNTIME_DIR as RUNTIME_DIR
 
 SPDX = "# SPDX-License-Identifier: Apache-2.0"
 COPYRIGHT = "# Copyright 2026 Christian Gonzales Komiya"
