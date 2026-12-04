@@ -102,3 +102,39 @@ def load_models_file(path: str | Path) -> dict[str, str]:
         else:
             raise ValueError(f"unknown key {key!r} in [models]")
     return resolve_models(overrides, default)
+
+
+def make_model(spec: str, *, max_tokens: int = 8192, **kwargs):
+    """Build the chat model for ``provider:model`` and wrap it as a ``ChatModel``.
+
+    Imports are lazy. No key is read here: LangChain takes it from the environment
+    (``ANTHROPIC_API_KEY``, ``DEEPSEEK_API_KEY``). Extra ``kwargs`` go to the LangChain class.
+    """
+    from vegapunk_langgraph.lc_adapter import LangChainChatModel
+
+    _check_value("spec", spec)
+    provider, _, name = spec.partition(":")
+    if provider == "anthropic":
+        try:
+            from langchain_anthropic import ChatAnthropic
+        except ImportError as exc:
+            raise ImportError(
+                "the 'anthropic' provider needs the optional extra: pip install 'vegapunk-langgraph[anthropic]'"
+            ) from exc
+        return LangChainChatModel(ChatAnthropic(model=name, max_tokens=max_tokens, **kwargs))
+    if provider == "deepseek":
+        try:
+            from langchain_deepseek import ChatDeepSeek
+        except ImportError as exc:
+            raise ImportError(
+                "the 'deepseek' provider needs the optional extra: pip install 'vegapunk-langgraph[deepseek]'"
+            ) from exc
+        return LangChainChatModel(ChatDeepSeek(model=name, max_tokens=max_tokens, **kwargs))
+    try:
+        from langchain.chat_models import init_chat_model
+    except ImportError as exc:
+        raise ImportError(
+            f"provider {provider!r} needs the optional extra: pip install 'vegapunk-langgraph[providers]' "
+            "plus that provider's own langchain package"
+        ) from exc
+    return LangChainChatModel(init_chat_model(spec, max_tokens=max_tokens, **kwargs))

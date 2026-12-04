@@ -44,6 +44,7 @@ class ToolResult:
 class ModelReply:
     text: str
     tool_calls: tuple[ToolCall, ...] = ()
+    usage: dict | None = None  # token accounting reported by the model, if any
 
 
 @runtime_checkable

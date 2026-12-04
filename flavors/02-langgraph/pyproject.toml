@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 anthropic = ["langchain-anthropic>=1.8,<2"]
+deepseek = ["langchain-deepseek>=1.2,<2"]
+providers = ["langchain>=1,<2"]
 
 [tool.setuptools.packages.find]
 include = ["vegapunk_langgraph*"]

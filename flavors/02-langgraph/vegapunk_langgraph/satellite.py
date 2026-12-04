@@ -52,9 +52,13 @@ def _core(runtime_dir: Path) -> SimpleNamespace:
 
 
 def _used(mission_dir: Path, number: int, actor: str) -> bool:
-    """A context is used once a draft or a tool trace exists for it (a crash mid-invocation leaves a trace)."""
+    """A context is used once a draft, a tool trace or a usage log exists for it (a crash mid-invocation leaves one)."""
     name = f"{number:02d}-{actor}"
-    return (mission_dir / "drafts" / f"{name}.json").exists() or (mission_dir / "tools" / f"{name}.jsonl").exists()
+    return (
+        (mission_dir / "drafts" / f"{name}.json").exists()
+        or (mission_dir / "tools" / f"{name}.jsonl").exists()
+        or (mission_dir / "usage" / f"{name}.jsonl").exists()
+    )
 
 
 def _context_for(core: SimpleNamespace, mission_dir: Path, runtime_dir: Path, next_info: dict) -> tuple[Path, str]:
@@ -115,7 +119,8 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
     if it is not an ``invoke_satellite``, or ``{"failed": True, "actor", "errors"}``.
 
     With a ``toolbox`` the satellite may call tools, up to ``MAX_TOOL_ROUNDS[actor]`` rounds; every call
-    is traced in ``tools/NN-<actor>.jsonl`` (not a record, not an event). The format retry continues the
+    is traced in ``tools/NN-<actor>.jsonl`` and the usage of each model call that reports one in
+    ``usage/NN-<actor>.jsonl`` (neither is a record or an event). The format retry continues the
     same conversation with no tools and executes none.
     """
     mission_dir, runtime_dir = Path(mission_dir), Path(runtime_dir)
@@ -132,6 +137,23 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
     specs = toolbox.specs() if toolbox is not None else None
     known = {s.name for s in specs} if specs is not None else set()
     trace_file = None
+    usage_file = None
+    calls = 0
+
+    def ask(kind: str, messages: list[dict], tools) -> ModelReply:
+        """One model call; its usage (if any) is logged in ``usage/NN-<actor>.jsonl``."""
+        nonlocal usage_file, calls
+        index, calls = calls, calls + 1
+        reply = model.complete(system, messages, tools=tools)
+        if reply.usage is not None:
+            if usage_file is None:
+                folder = mission_dir / "usage"
+                folder.mkdir(parents=True, exist_ok=True)
+                usage_file = open(folder / f"{number}-{actor}.jsonl", "xb")
+            line = {"call": index, "kind": kind, "model": reply.usage.get("model"), "usage": reply.usage.get("usage")}
+            usage_file.write((json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8"))
+            usage_file.flush()
+        return reply
 
     def trace(round_n: int, call: ToolCall, result: ToolResult) -> None:
         nonlocal trace_file
@@ -144,7 +166,7 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
 
     def converse(messages: list[dict]) -> ModelReply | None:
         """Tool loop. Returns the final reply (no tool calls), or None if the budget was not enough."""
-        reply = model.complete(system, messages, tools=specs)
+        reply = ask("main", messages, specs)
         if toolbox is None:
             return reply
         limit = MAX_TOOL_ROUNDS.get(actor, 0)
@@ -162,12 +184,12 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
                     "role": "tool", "tool_call_id": result.tool_call_id,
                     "content": result.content, "is_error": result.is_error,
                 })
-            reply = model.complete(system, messages, tools=specs)
+            reply = ask("tool_round", messages, specs)
         if not reply.tool_calls:
             return reply
         messages.append({"role": "assistant", "content": reply.text})
         messages.append({"role": "user", "content": FINAL_ONLY_INSTRUCTION})
-        final = model.complete(system, messages, tools=None)
+        final = ask("final_only", messages, None)
         return None if final.tool_calls else final
 
     def attempt(response: str, name: str):
@@ -192,7 +214,7 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
             {"role": "assistant", "content": response},
             {"role": "user", "content": build_retry_message(error.errors)},
         ]
-        retry_reply = model.complete(system, retry, tools=None)
+        retry_reply = ask("retry", retry, None)
         _, result, error = attempt(retry_reply.text, f"{number}-{actor}-retry.json")
         if error is None:
             return result
@@ -200,3 +222,5 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
     finally:
         if trace_file is not None:
             trace_file.close()
+        if usage_file is not None:
+            usage_file.close()
