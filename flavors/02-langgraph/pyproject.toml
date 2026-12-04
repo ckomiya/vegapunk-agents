@@ -18,6 +18,9 @@ dependencies = [
     "ddgs>=9.16,<10",
 ]
 
+[project.scripts]
+vegapunk-lg = "vegapunk_langgraph.cli:main"
+
 [project.optional-dependencies]
 anthropic = ["langchain-anthropic>=1.8,<2"]
 deepseek = ["langchain-deepseek>=1.2,<2"]
