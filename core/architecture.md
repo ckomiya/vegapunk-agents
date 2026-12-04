@@ -5,7 +5,7 @@
 
 This document is the canonical protocol of `vegapunk-agents`. Flavors implement it; they never redefine it. Normative keywords (MUST, SHOULD, MAY) are used in the RFC 2119 sense. Data formats are defined in [`schemas/`](schemas/) and explained in [`punk-records.md`](punk-records.md).
 
-Specification version: 0.3.1
+Specification version: 0.4.0
 
 ## Definition
 
@@ -185,7 +185,7 @@ stateDiagram-v2
 
 ### Search budget (since 0.4.0)
 
-The limit on web searches applies to each research round, not to the mission as a whole, and all the invocations of `punk-04-pythagoras` in that round share it, retries and reactivations included. Its value is `search_limit` in `engine.json`. An engine MAY enforce it.
+The limit on web searches applies to each research round, not to the mission as a whole, and all the invocations of `punk-04-pythagoras` in that round share it, retries and reactivations included. Its value is `search_limit` in `engine.json`. An engine MAY enforce it. The budget counts searches; opening a page whose address is already known is not counted, and a flavor MAY limit that too.
 
 An engine that enforces it SHOULD record, in the `payload` of the `satellite_idle` event of `punk-04-pythagoras`, `searches = {"limit": int, "used": int, "denied": int}`, where `used = min(attempted, limit)` and `denied = max(0, attempted - limit)`, and `attempted` is the number of searches the satellite tried in the round. An absent `searches` key means "not measured": it is never `null` and never a padding `0`. The `payload` is open, so the event schema does not change.
 
