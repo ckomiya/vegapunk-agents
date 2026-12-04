@@ -207,7 +207,7 @@ class GraphWithTools(GraphBase):
             EDISON: FakeModel([PROPOSAL_D]), LILITH: FakeModel([CRITIQUE_OK]), SHAKA: FakeModel([VERDICT]),
         }
         graph = build_graph(models, RUNTIME_DIR, InMemorySaver(), toolboxes={PYTHAGORAS: box})
-        self.assertEqual(start(graph, directory, "t"), {"terminal": "completed"})
+        self.assertEqual(start(graph, directory, "t", runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual([c.id for c in box.ran], ["s1"])
         self.assertTrue(list((directory / "tools").glob("*-punk-04-pythagoras.jsonl")))
         with self.assertRaises(ValueError):

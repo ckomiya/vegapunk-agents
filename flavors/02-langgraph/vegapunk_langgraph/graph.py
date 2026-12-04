@@ -158,12 +158,10 @@ def build_graph(
     builder.add_conditional_edges(START, route, targets)
     for name in [*satellites, STELLA]:
         builder.add_conditional_edges(name, route, targets)
-    compiled = builder.compile(checkpointer=checkpointer)
-    compiled.vegapunk_runtime_dir = runtime_dir  # lets ``start``/``resume`` read the terminal status via punk_core
-    return compiled
+    return builder.compile(checkpointer=checkpointer)
 
 
-def _run(graph, graph_input: Any, thread_id: str, trace: list[str] | None) -> dict:
+def _run(graph, graph_input: Any, thread_id: str, runtime_dir: Path, trace: list[str] | None) -> dict:
     payload = None
     for chunk in graph.stream(graph_input, _config(thread_id), stream_mode="updates"):
         for name, value in chunk.items():
@@ -173,20 +171,20 @@ def _run(graph, graph_input: Any, thread_id: str, trace: list[str] | None) -> di
                 trace.append(name)
     if payload is not None:
         return {"interrupt": payload}
-    runtime_dir = graph.vegapunk_runtime_dir
+    runtime_dir = Path(runtime_dir)
     state = graph.get_state(_config(thread_id)).values
     status = _core(runtime_dir).views.mission_status(Path(state["mission_dir"]), runtime_dir=runtime_dir)
     return {"terminal": status["status"]}
 
 
-def start(graph, mission_dir: Path | str, thread_id: str, *, trace: list[str] | None = None) -> dict:
+def start(graph, mission_dir: Path | str, thread_id: str, *, runtime_dir: Path, trace: list[str] | None = None) -> dict:
     """Run from the mission's ``next``. Returns ``{"interrupt": payload}`` or ``{"terminal": status}``.
 
     ``trace``, if given, receives the names of the nodes that ran, in order.
     """
-    return _run(graph, {"mission_dir": str(mission_dir), "stella_error": None, "engine_pause": None}, thread_id, trace)
+    return _run(graph, {"mission_dir": str(mission_dir), "stella_error": None, "engine_pause": None}, thread_id, runtime_dir, trace)
 
 
-def resume(graph, thread_id: str, decision: dict, *, trace: list[str] | None = None) -> dict:
+def resume(graph, thread_id: str, decision: dict, *, runtime_dir: Path, trace: list[str] | None = None) -> dict:
     """Answer the pending interrupt with ``{"decision", "note"?, "reason"?}``; same return as ``start``."""
-    return _run(graph, Command(resume=decision), thread_id, trace)
+    return _run(graph, Command(resume=decision), thread_id, runtime_dir, trace)

@@ -93,7 +93,7 @@ class Synthetic(Base):
         directory = self.mission("light")
         graph = self.graph({EDISON: [PROPOSAL_D], SHAKA: [VERDICT]})
         trace: list[str] = []
-        self.assertEqual(start(graph, directory, "t", trace=trace), {"terminal": "completed"})
+        self.assertEqual(start(graph, directory, "t", trace=trace, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual(trace, [EDISON, SHAKA])
         self.assertEqual(self.events(directory), LIGHT_EVENTS)
 
@@ -104,7 +104,7 @@ class Synthetic(Base):
             LILITH: [CRITIQUE_BLOCKING, CRITIQUE_OK], SHAKA: [VERDICT],
         })
         trace: list[str] = []
-        self.assertEqual(start(graph, directory, "t", trace=trace), {"terminal": "completed"})
+        self.assertEqual(start(graph, directory, "t", trace=trace, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual(trace, [PYTHAGORAS, EDISON, LILITH, EDISON, LILITH, SHAKA])
 
     def test_g3_full_approval_then_ops_not_ready_then_close(self):
@@ -114,7 +114,7 @@ class Synthetic(Base):
             ATLAS: [ARTIFACT], YORK: [OPS_NOT_READY],
         })
         trace: list[str] = []
-        first = start(graph, directory, "t", trace=trace)
+        first = start(graph, directory, "t", trace=trace, runtime_dir=RUNTIME_DIR)
         self.assertEqual(trace, [PYTHAGORAS, EDISON, LILITH, SHAKA])
         verdict_id = self.records(directory)[-1]["id"]
         self.assertEqual(first, {"interrupt": {
@@ -122,7 +122,7 @@ class Synthetic(Base):
             "phase": "HITL_APPROVAL", "error": None,
         }})
         trace.clear()
-        second = resume(graph, "t", {"decision": "approve", "note": "Go ahead."}, trace=trace)
+        second = resume(graph, "t", {"decision": "approve", "note": "Go ahead."}, trace=trace, runtime_dir=RUNTIME_DIR)
         self.assertEqual(trace, ["stella", ATLAS, YORK])
         ops_id = self.records(directory)[-1]["id"]
         self.assertEqual(second, {"interrupt": {
@@ -132,7 +132,7 @@ class Synthetic(Base):
         approval = next(r for r in self.records(directory) if r["type"] == "approval")
         self.assertEqual(approval["content"], "Approved.\n\nGo ahead.")
         trace.clear()
-        self.assertEqual(resume(graph, "t", {"decision": "close"}, trace=trace), {"terminal": "completed"})
+        self.assertEqual(resume(graph, "t", {"decision": "close"}, trace=trace, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual(trace, ["stella"])
         self.assertEqual(self.events(directory)[-1], "mission_completed")
 
@@ -140,14 +140,14 @@ class Synthetic(Base):
         directory = self.mission("light")
         graph = self.graph({EDISON: [REFUSAL, PROPOSAL_D], SHAKA: [VERDICT]})
         trace: list[str] = []
-        first = start(graph, directory, "t", trace=trace)
+        first = start(graph, directory, "t", trace=trace, runtime_dir=RUNTIME_DIR)
         self.assertEqual(trace, [EDISON])
         self.assertEqual(first, {"interrupt": {
             "kind": "refusal", "decisions": ["reactivate", "incomplete", "abort"], "record_id": "r-002",
             "phase": "IDEATION", "error": None,
         }})
         trace.clear()
-        self.assertEqual(resume(graph, "t", {"decision": "reactivate", "note": "Here is the input."}, trace=trace),
+        self.assertEqual(resume(graph, "t", {"decision": "reactivate", "note": "Here is the input."}, trace=trace, runtime_dir=RUNTIME_DIR),
                          {"terminal": "completed"})
         self.assertEqual(trace, ["stella", EDISON, SHAKA])
         self.assertEqual(len(self.models[EDISON].calls), 2)
@@ -157,19 +157,19 @@ class Synthetic(Base):
     def test_incomplete_and_abort_end_the_mission(self):
         directory = self.mission("light")
         graph = self.graph({EDISON: [REFUSAL]})
-        start(graph, directory, "t")
-        self.assertEqual(resume(graph, "t", {"decision": "incomplete", "reason": "No input."}), {"terminal": "incomplete"})
+        start(graph, directory, "t", runtime_dir=RUNTIME_DIR)
+        self.assertEqual(resume(graph, "t", {"decision": "incomplete", "reason": "No input."}, runtime_dir=RUNTIME_DIR), {"terminal": "incomplete"})
         directory2 = self.tmp / "other"
         directory2.mkdir()
         self.core.actions.init_mission(directory2, runtime_dir=RUNTIME_DIR, mission_id="m-2", goal=GOAL, mode="light")
         graph = self.graph({EDISON: [REFUSAL]})
-        start(graph, directory2, "u")
-        self.assertEqual(resume(graph, "u", {"decision": "abort", "reason": "Stop."}), {"terminal": "aborted"})
+        start(graph, directory2, "u", runtime_dir=RUNTIME_DIR)
+        self.assertEqual(resume(graph, "u", {"decision": "abort", "reason": "Stop."}, runtime_dir=RUNTIME_DIR), {"terminal": "aborted"})
 
     def test_g5_invalid_decision_changes_nothing_and_asks_again(self):
         directory = self.mission("light", hitl_after_verdict=True)
         graph = self.graph({EDISON: [PROPOSAL_D], SHAKA: [VERDICT]})
-        first = start(graph, directory, "t")["interrupt"]
+        first = start(graph, directory, "t", runtime_dir=RUNTIME_DIR)["interrupt"]
         before = self.state_bytes(directory)
         for bad, message in [
             ({"decision": "close"}, "decision 'close' is not allowed here; valid: approve, abort"),
@@ -177,21 +177,21 @@ class Synthetic(Base):
             ({"note": "x"}, "decision None is not allowed here; valid: approve, abort"),
             ("approve", "decision None is not allowed here; valid: approve, abort"),
         ]:
-            again = resume(graph, "t", bad)["interrupt"]
+            again = resume(graph, "t", bad, runtime_dir=RUNTIME_DIR)["interrupt"]
             self.assertEqual(again, {**first, "error": message})
             self.assertEqual(self.state_bytes(directory), before)
         # abort without a reason is rejected by punk_core: still nothing changes
-        again = resume(graph, "t", {"decision": "abort"})["interrupt"]
+        again = resume(graph, "t", {"decision": "abort"}, runtime_dir=RUNTIME_DIR)["interrupt"]
         self.assertIn("reason", again["error"])
         self.assertEqual(self.state_bytes(directory), before)
-        self.assertEqual(resume(graph, "t", {"decision": "approve"}), {"terminal": "completed"})
+        self.assertEqual(resume(graph, "t", {"decision": "approve"}, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
 
     def test_g6_resume_does_not_duplicate_effects(self):
         directory = self.mission("light", hitl_after_verdict=True)
         graph = self.graph({EDISON: [PROPOSAL_D], SHAKA: [VERDICT]})
-        start(graph, directory, "t")
+        start(graph, directory, "t", runtime_dir=RUNTIME_DIR)
         before = len(self.records(directory))
-        self.assertEqual(resume(graph, "t", {"decision": "approve"}), {"terminal": "completed"})
+        self.assertEqual(resume(graph, "t", {"decision": "approve"}, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual(len(self.records(directory)), before + 1)  # only the approval
         events = self.events(directory)
         self.assertEqual(events.count("hitl_resolved"), 1)
@@ -213,7 +213,7 @@ class Errors(Base):
         directory = self.mission("light")
         graph = self.graph({SHAKA: [VERDICT]})
         with self.assertRaisesRegex(RuntimeError, "no model configured for 'punk-03-edison'"):
-            start(graph, directory, "t")
+            start(graph, directory, "t", runtime_dir=RUNTIME_DIR)
 
     def test_unknown_satellite_model(self):
         with self.assertRaises(ValueError):
@@ -224,7 +224,7 @@ class Errors(Base):
         before = self.state_bytes(directory)
         graph = self.graph({EDISON: ["nope", "still nope", PROPOSAL_D], SHAKA: [VERDICT]})
         trace: list[str] = []
-        first = start(graph, directory, "t", trace=trace)
+        first = start(graph, directory, "t", trace=trace, runtime_dir=RUNTIME_DIR)
         self.assertEqual(trace, [EDISON])
         errors = first["interrupt"]["errors"]
         self.assertTrue(errors and all(isinstance(e, str) for e in errors))
@@ -234,7 +234,7 @@ class Errors(Base):
         }})
         self.assertEqual(self.state_bytes(directory), before)  # the pause writes no event and no record
         trace.clear()
-        self.assertEqual(resume(graph, "t", {"decision": "retry"}, trace=trace), {"terminal": "completed"})
+        self.assertEqual(resume(graph, "t", {"decision": "retry"}, trace=trace, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual(trace, ["stella", EDISON, SHAKA])
         self.assertEqual(len(self.models[EDISON].calls), 3)
         self.assertIsNone(graph.get_state({"configurable": {"thread_id": "t"}}).values["engine_pause"])
@@ -243,21 +243,21 @@ class Errors(Base):
         directory = self.mission("light")
         before = self.state_bytes(directory)
         graph = self.graph({EDISON: ["nope", "still nope"]})
-        first = start(graph, directory, "t")["interrupt"]
+        first = start(graph, directory, "t", runtime_dir=RUNTIME_DIR)["interrupt"]
         for bad in ({"decision": "abort"}, {"decision": "abort", "reason": "  "}):
-            again = resume(graph, "t", bad)["interrupt"]
+            again = resume(graph, "t", bad, runtime_dir=RUNTIME_DIR)["interrupt"]
             self.assertEqual(again["kind"], "satellite_failed")
             self.assertIn("reason", again["error"])
             self.assertEqual(self.state_bytes(directory), before)
-        again = resume(graph, "t", {"decision": "close"})["interrupt"]
+        again = resume(graph, "t", {"decision": "close"}, runtime_dir=RUNTIME_DIR)["interrupt"]
         self.assertEqual(again["error"], "decision 'close' is not allowed here; valid: retry, abort")
         self.assertEqual({**again, "error": None}, first)
 
     def test_satellite_failed_abort_with_reason_aborts_with_that_reason(self):
         directory = self.mission("light")
         graph = self.graph({EDISON: ["nope", "still nope"]})
-        start(graph, directory, "t")
-        self.assertEqual(resume(graph, "t", {"decision": "abort", "reason": "Giving up."}), {"terminal": "aborted"})
+        start(graph, directory, "t", runtime_dir=RUNTIME_DIR)
+        self.assertEqual(resume(graph, "t", {"decision": "abort", "reason": "Giving up."}, runtime_dir=RUNTIME_DIR), {"terminal": "aborted"})
         doc = json.loads((directory / "punk-records.json").read_bytes())
         self.assertEqual(doc["state"]["status"], "aborted")
         last = json.loads((directory / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])

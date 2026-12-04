@@ -76,9 +76,9 @@ def init(core, directory: Path) -> dict:
 def run_graph(core, directory: Path, scripts: dict[str, list[str]]) -> None:
     init(core, directory)
     graph = build_graph({sid: FakeModel(list(t)) for sid, t in scripts.items()}, RUNTIME_DIR, InMemorySaver())
-    out = start(graph, directory, "t")
+    out = start(graph, directory, "t", runtime_dir=RUNTIME_DIR)
     for decision in DECISIONS:
-        out = resume(graph, "t", decision)
+        out = resume(graph, "t", decision, runtime_dir=RUNTIME_DIR)
     assert out == {"terminal": "completed"}, out
 
 

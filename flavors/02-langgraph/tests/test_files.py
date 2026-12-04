@@ -196,8 +196,8 @@ class Files(Base):
         models = {PYTHAGORAS: FakeModel([FINDING]), EDISON: FakeModel([PROPOSAL_D]), LILITH: FakeModel([CRITIQUE_OK]),
                   SHAKA: FakeModel([VERDICT]), ATLAS: FakeModel([ARTIFACT]), YORK: york}
         graph = build_graph(models, RUNTIME_DIR, InMemorySaver(), toolboxes={YORK: box})
-        start(graph, d, "t")
-        self.assertEqual(resume(graph, "t", {"decision": "approve"}), {"terminal": "completed"})
+        start(graph, d, "t", runtime_dir=RUNTIME_DIR)
+        self.assertEqual(resume(graph, "t", {"decision": "approve"}, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual([s.name for s in york.calls[0][2]], ["read_file", "list_files"])
         tool_msg = [m for m in york.calls[1][1] if m["role"] == "tool"][0]
         self.assertEqual((tool_msg["content"], tool_msg["is_error"]), ("unknown tool: 'write_file'", True))
@@ -243,8 +243,8 @@ class Files(Base):
         models = {PYTHAGORAS: FakeModel([FINDING]), EDISON: FakeModel([PROPOSAL_D]), LILITH: FakeModel([CRITIQUE_OK]),
                   SHAKA: FakeModel([VERDICT]), ATLAS: atlas, YORK: york}
         graph = build_graph(models, RUNTIME_DIR, InMemorySaver(), toolboxes=build_toolboxes(self.ws, d, RUNTIME_DIR))
-        self.assertIn("interrupt", start(graph, d, "t"))
-        self.assertEqual(resume(graph, "t", {"decision": "approve"}), {"terminal": "completed"})
+        self.assertIn("interrupt", start(graph, d, "t", runtime_dir=RUNTIME_DIR))
+        self.assertEqual(resume(graph, "t", {"decision": "approve"}, runtime_dir=RUNTIME_DIR), {"terminal": "completed"})
         self.assertEqual((self.ws / "out/a.txt").read_bytes(), a_text.encode("utf-8"))
         self.assertEqual((self.ws / "out/b.md").read_bytes(), b_text.encode("utf-8"))
         tool_msgs = [m for m in york.calls[1][1] if m["role"] == "tool"]
