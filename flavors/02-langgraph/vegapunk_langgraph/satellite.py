@@ -8,17 +8,21 @@ model, the raw reply is saved under ``drafts/`` and appended; one retry if rejec
 from __future__ import annotations
 
 import importlib
+import json
 import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from vegapunk_langgraph.model_api import ChatModel
+from vegapunk_langgraph.model_api import ChatModel, ModelReply, ToolCall, ToolResult, Toolbox
 from vegapunk_langgraph.prompt import (
     build_retry_message,
     build_user_message,
     compose_system_prompt,
 )
+
+MAX_TOOL_ROUNDS = {"punk-04-pythagoras": 12, "punk-05-atlas": 30, "punk-06-york": 15}  # others: 0
+FINAL_ONLY_INSTRUCTION = "Tool budget for this invocation is used. Finish now with only the JSON array of record drafts."
 
 _CONTEXT_NAME = re.compile(r"^(\d+)-(punk-\d\d-[a-z]+)\.json$")
 
@@ -80,9 +84,34 @@ def _save_draft(mission_dir: Path, name: str, response: str) -> None:
         fh.write(response.encode("utf-8"))
 
 
-def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path) -> dict:
+def _run_tool(toolbox: Toolbox, known: set[str], call: ToolCall) -> ToolResult:
+    """Execute one call; never raises. The result always carries the call's own id."""
+    if call.name not in known:
+        return ToolResult(call.id, f"unknown tool: {call.name!r}", True)
+    try:
+        result = toolbox.run(call)
+        return ToolResult(call.id, str(result.content), bool(result.is_error))
+    except Exception as exc:  # a toolbox must not raise, but a bug in one must not abort the run
+        return ToolResult(call.id, f"{type(exc).__name__}: {exc}", True)
+
+
+def _trace_line(round_n: int, call: ToolCall, result: ToolResult) -> bytes:
+    line = {
+        "round": round_n,
+        "call": {"id": call.id, "name": call.name, "args": call.args},
+        "result": {"tool_call_id": result.tool_call_id, "content": result.content, "is_error": result.is_error},
+    }
+    return (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbox: Toolbox | None = None) -> dict:
     """Invoke ``next.actor`` once (plus one retry). Returns the ``append`` result, ``next`` untouched
-    if it is not an ``invoke_satellite``, or ``{"failed": True, "actor", "errors"}``."""
+    if it is not an ``invoke_satellite``, or ``{"failed": True, "actor", "errors"}``.
+
+    With a ``toolbox`` the satellite may call tools, up to ``MAX_TOOL_ROUNDS[actor]`` rounds; every call
+    is traced in ``tools/NN-<actor>.jsonl`` (not a record, not an event). The format retry continues the
+    same conversation with no tools and executes none.
+    """
     mission_dir, runtime_dir = Path(mission_dir), Path(runtime_dir)
     core = _core(runtime_dir)
     next_info = core.views.mission_status(mission_dir, runtime_dir=runtime_dir)["next"]
@@ -94,23 +123,74 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path) -> dic
     system = compose_system_prompt(runtime_dir, actor)
     user = {"role": "user", "content": build_user_message(context_path.read_bytes().decode("utf-8"))}
 
-    def attempt(messages: list[dict], name: str):
-        response = model.complete(system, messages)
+    specs = toolbox.specs() if toolbox is not None else None
+    known = {s.name for s in specs} if specs is not None else set()
+    trace_file = None
+
+    def trace(round_n: int, call: ToolCall, result: ToolResult) -> None:
+        nonlocal trace_file
+        if trace_file is None:
+            folder = mission_dir / "tools"
+            folder.mkdir(parents=True, exist_ok=True)
+            trace_file = open(folder / f"{number}-{actor}.jsonl", "xb")
+        trace_file.write(_trace_line(round_n, call, result))
+        trace_file.flush()
+
+    def converse(messages: list[dict]) -> ModelReply | None:
+        """Tool loop. Returns the final reply (no tool calls), or None if the budget was not enough."""
+        reply = model.complete(system, messages, tools=specs)
+        if toolbox is None:
+            return reply
+        limit = MAX_TOOL_ROUNDS.get(actor, 0)
+        rounds = 0
+        while reply.tool_calls and rounds < limit:
+            rounds += 1
+            messages.append({
+                "role": "assistant", "content": reply.text,
+                "tool_calls": [{"id": c.id, "name": c.name, "args": c.args} for c in reply.tool_calls],
+            })
+            for call in reply.tool_calls:
+                result = _run_tool(toolbox, known, call)
+                trace(rounds, call, result)
+                messages.append({
+                    "role": "tool", "tool_call_id": result.tool_call_id,
+                    "content": result.content, "is_error": result.is_error,
+                })
+            reply = model.complete(system, messages, tools=specs)
+        if not reply.tool_calls:
+            return reply
+        messages.append({"role": "assistant", "content": reply.text})
+        messages.append({"role": "user", "content": FINAL_ONLY_INSTRUCTION})
+        final = model.complete(system, messages, tools=None)
+        return None if final.tool_calls else final
+
+    def attempt(response: str, name: str):
         _save_draft(mission_dir, name, response)
         try:
             return response, core.actions.append_drafts(mission_dir, runtime_dir=runtime_dir, drafts=response), None
         except core.protocol.EngineError as exc:
             return response, None, exc
 
-    response, result, error = attempt([user], f"{number}-{actor}.json")
-    if error is None:
-        return result
-    retry = [
-        user,
-        {"role": "assistant", "content": response},
-        {"role": "user", "content": build_retry_message(error.errors)},
-    ]
-    _, result, error = attempt(retry, f"{number}-{actor}-retry.json")
-    if error is None:
-        return result
-    return {"failed": True, "actor": actor, "errors": list(error.errors)}
+    try:
+        messages = [user]
+        reply = converse(messages)
+        if reply is None:
+            return {
+                "failed": True, "actor": actor,
+                "errors": ["the model kept calling tools after the tool budget was used"],
+            }
+        response, result, error = attempt(reply.text, f"{number}-{actor}.json")
+        if error is None:
+            return result
+        retry = messages + [
+            {"role": "assistant", "content": response},
+            {"role": "user", "content": build_retry_message(error.errors)},
+        ]
+        retry_reply = model.complete(system, retry, tools=None)
+        _, result, error = attempt(retry_reply.text, f"{number}-{actor}-retry.json")
+        if error is None:
+            return result
+        return {"failed": True, "actor": actor, "errors": list(error.errors)}
+    finally:
+        if trace_file is not None:
+            trace_file.close()

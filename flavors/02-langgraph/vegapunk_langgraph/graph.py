@@ -21,7 +21,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from vegapunk_langgraph.model_api import ChatModel
+from vegapunk_langgraph.model_api import ChatModel, Toolbox
 from vegapunk_langgraph.satellite import _core, run_satellite
 
 STELLA = "stella"
@@ -43,13 +43,21 @@ def _config(thread_id: str) -> dict:
     return {"configurable": {"thread_id": thread_id}, "recursion_limit": RECURSION_LIMIT}
 
 
-def build_graph(models: dict[str, ChatModel], runtime_dir: Path, checkpointer: Any):
-    """Compile the graph. ``models`` maps satellite ids to models; a missing one fails when routed to."""
+def build_graph(
+    models: dict[str, ChatModel], runtime_dir: Path, checkpointer: Any,
+    toolboxes: dict[str, Toolbox] | None = None,
+):
+    """Compile the graph. ``models`` maps satellite ids to models; a missing one fails when routed to.
+    ``toolboxes`` optionally maps satellite ids to the tools that satellite may use."""
+    toolboxes = dict(toolboxes or {})
     runtime_dir = Path(runtime_dir)
     satellites = _satellite_ids(runtime_dir)
     unknown = sorted(set(models) - set(satellites))
     if unknown:
         raise ValueError(f"models given for unknown satellites: {unknown}")
+    unknown_tb = sorted(set(toolboxes) - set(satellites))
+    if unknown_tb:
+        raise ValueError(f"toolboxes given for unknown satellites: {unknown_tb}")
 
     def status_of(state: State) -> dict:
         core = _core(runtime_dir)
@@ -74,7 +82,7 @@ def build_graph(models: dict[str, ChatModel], runtime_dir: Path, checkpointer: A
 
     def make_satellite(sid: str):
         def node(state: State) -> dict:
-            result = run_satellite(Path(state["mission_dir"]), models[sid], runtime_dir)
+            result = run_satellite(Path(state["mission_dir"]), models[sid], runtime_dir, toolboxes.get(sid))
             if result.get("failed"):
                 pause = {"kind": "satellite_failed", "actor": result["actor"], "errors": list(result["errors"])}
                 return {"stella_error": None, "engine_pause": pause}

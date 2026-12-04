@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from _common import FLAVOR_DIR, RUNTIME_DIR, SHARED_CORE_DIR  # noqa: F401
-from vegapunk_langgraph.model_api import ChatModel, FakeModel, FakeModelExhausted
+from vegapunk_langgraph.model_api import ChatModel, FakeModel, FakeModelExhausted, ModelReply
 from vegapunk_langgraph.models import SATELLITES
 from vegapunk_langgraph.prompt import (
     RETRY_INSTRUCTION,
@@ -85,7 +85,8 @@ class Message(Base):
         model = FakeModel([VALID])
         run_satellite(self.dir, model, RUNTIME_DIR)
         context = Path(self.init["next"]["context_file"]).read_bytes().decode("utf-8")
-        (system, messages), = model.calls
+        (system, messages, tools), = model.calls
+        self.assertIsNone(tools)
         self.assertEqual(system, compose_system_prompt(RUNTIME_DIR, "punk-03-edison"))
         self.assertEqual(messages, [{"role": "user", "content": USER_INSTRUCTION + "\n\n" + context}])
         self.assertTrue(messages[0]["content"].startswith("The mission context (JSON) follows."))
@@ -166,7 +167,7 @@ class Run(Base):
 class Fake(unittest.TestCase):
     def test_t6_exhausted_fake_model_raises_clear_error(self):
         model = FakeModel(["a"])
-        self.assertEqual(model.complete("s", [{"role": "user", "content": "q"}]), "a")
+        self.assertEqual(model.complete("s", [{"role": "user", "content": "q"}]), ModelReply("a", ()))
         with self.assertRaises(FakeModelExhausted) as ctx:
             model.complete("s2", [{"role": "user", "content": "q2"}])
         self.assertIn("1 scripted response", str(ctx.exception))
