@@ -136,8 +136,14 @@ class WebFetchNotes(unittest.TestCase):
     def test_status_line_is_honest_about_the_0_4_0_additions(self):
         lines = [l for l in read(FLAVOR_README).splitlines() if l.startswith("- **Status:**")]
         self.assertEqual(len(lines), 1)
-        self.assertEqual(lines[0].count("none has been observed in a full real run yet"), 1)
-        self.assertIn("implements core 0.4.0 (", lines[0])
+        line = lines[0]
+        self.assertIn("implements core 0.4.0 (", line)
+        self.assertNotIn("none has been observed in a full real run yet", line)
+        self.assertNotIn("were observed in one complete real run", line)
+        self.assertEqual(line.count("with these additions in place"), 1)
+        self.assertEqual(line.count("single run"), 1)
+        self.assertEqual(line.count("not every addition"), 1)
+        self.assertRegex(line, r"guard's rejection of searches was not observed")
 
     def test_section_split_is_by_heading(self):
         text = "## A\nWebFetch\n\n## B\nnone\n"
