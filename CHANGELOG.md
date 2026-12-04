@@ -7,9 +7,9 @@ All notable changes to this project are recorded in this file. The format follow
 
 While the version is below 1.0, the repository and the specification (`core/`) share one version number. The Punk Records schema has its own number (`schema_version`); the current one is 0.3.0.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-04
 
-The release date is set in the release commit. Specification 0.4.0; the schema stays at 0.3.0, so missions created with 0.3.0 and 0.3.1 remain readable.
+Specification 0.4.0; the schema stays at 0.3.0, so missions created with 0.3.0 and 0.3.1 remain readable.
 
 ### Added
 

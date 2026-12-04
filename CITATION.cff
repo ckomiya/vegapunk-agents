@@ -32,8 +32,8 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24588449
     description: "Version DOI (v0.3.1)"
-version: 0.3.1
-date-released: 2026-11-27
+version: 0.4.0
+date-released: 2026-12-04
 keywords:
   - multi-agent systems
   - agent architecture

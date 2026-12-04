@@ -121,8 +121,6 @@ Files in `.vegapunk/missions/<id>/`:
 
 ## Search budget
 
-Unreleased (planned for 0.4.0).
-
 - **What it does:** the hook of `punk-04-pythagoras` refuses every search beyond `limit` in each research round, starting with number `limit`+1 (`limit` is `search_limit` of the mission's `engine.json`). The budget is per round and shared by all the Pythagoras invocations of that round; refused calls count as `denied`.
 - **It only runs if Claude Code runs hooks:** the project folder must be trusted, and `disableAllHooks`, `--bare` and `allowManagedHooksOnly` switch it off. Then there is NO limit and no warning; the signal is a missing `payload.searches` in `satellite_idle`.
 - **Budget guard, not a security boundary:** it fails open. On any internal failure the search is allowed and one JSON line is appended to `.vegapunk/search-guard.log`. This includes a missing or unreadable `engine.json`, an invalid `research_round`, and any unreadable `punk-records.json` of any mission in the project (until it is repaired).
@@ -282,7 +280,7 @@ A model that breaks the draft contract fails visibly: `punk_records.py` rejects 
 - The search budget limits only WebSearch: opening a URL with WebFetch is neither counted nor limited, so Pythagoras can read pages without a cap.
 - Atlas (Haiku) can refuse to write the deliverables if the plan defers verification checks to the founder; the mission then pauses as a `refusal`.
 - v0.3.1 states that the JSON contract covers only the final response and that satellites use their tools before it (shared protocol, the engine's fixed invocation text and the runtime rules). See [the isolated test](#v031-the-json-only-misreading-isolated-test).
-- A satellite can still wrap its final JSON in prose or a code fence. Unreleased (planned for 0.4.0): the script accepts such a delivery when it contains exactly one JSON array of record drafts, and records the extraction in the `satellite_idle` event (`payload.delivery`); with no array, several arrays or an unparseable one it still rejects the draft and the engine retries once. Seen in 4 of 20 isolated `claude -p` attempts after the v0.3.1 fix, and in 0 of 8 interactive ones. Replayed offline over the 165 recorded deliveries of earlier runs, the rule recovers 6 of the 11 that the previous check rejected (all from `claude -p`), with no false positives.
+- A satellite can still wrap its final JSON in prose or a code fence. The script accepts such a delivery when it contains exactly one JSON array of record drafts, and records the extraction in the `satellite_idle` event (`payload.delivery`); with no array, several arrays or an unparseable one it still rejects the draft and the engine retries once. Seen in 4 of 20 isolated `claude -p` attempts after the v0.3.1 fix, and in 0 of 8 interactive ones. Replayed offline over the 165 recorded deliveries of earlier runs, the rule recovers 6 of the 11 that the previous check rejected (all from `claude -p`), with no false positives.
 
 ## Structure of the runtime code
 
