@@ -1,0 +1,29 @@
+{
+  "$comment": "Taken from the real P13 run of flavor 01 (full mode): mission fields and the content of record r-001 from punk-records.json, and engine.json. Used by the tests as the reference split of sample-mission.md.",
+  "mission": {
+    "goal": "Outcome: a go / no-go / pivot recommendation, with the evidence behind it and the cheapest next experiments, for this idea:\n- One-liner: a mobile app where neighbors rent each other household tools they rarely use (drills, ladders, pressure washers), with pickup on foot within the neighborhood.\n- Users: owners with idle tools; renters (apartment dwellers, occasional DIY).\n- Launch market: Lima, Peru, one district first; evidence from other cities is welcome.\n- Revenue: commission on each rental (about 15%) plus an optional damage-protection fee.\n- Open questions the founder already has: trust, damage and theft, enough supply and demand in a small area, why not just buy or borrow informally.",
+    "constraints": [
+      "Use only public sources; cite every fact; mark estimates as estimates and say what they rest on.",
+      "Founder constraints: bootstrapped, solo founder, 3 months to the first test, under US$500 for experiments.",
+      "Write the deliverable files as Markdown in ./startup-validator-output/ (create it if missing).",
+      "Write exactly two files in ./startup-validator-output/: validation-report.md and experiment-plan.md. Do not create any other file there."
+    ],
+    "mode": "full",
+    "roster": [
+      "punk-01-shaka",
+      "punk-02-lilith",
+      "punk-03-edison",
+      "punk-04-pythagoras",
+      "punk-05-atlas",
+      "punk-06-york"
+    ],
+    "max_iterations": 3,
+    "research_rounds": 2
+  },
+  "r001_content": "## Outcome\nOutcome: a go / no-go / pivot recommendation, with the evidence behind it and the cheapest next experiments, for this idea:\n- One-liner: a mobile app where neighbors rent each other household tools they rarely use (drills, ladders, pressure washers), with pickup on foot within the neighborhood.\n- Users: owners with idle tools; renters (apartment dwellers, occasional DIY).\n- Launch market: Lima, Peru, one district first; evidence from other cities is welcome.\n- Revenue: commission on each rental (about 15%) plus an optional damage-protection fee.\n- Open questions the founder already has: trust, damage and theft, enough supply and demand in a small area, why not just buy or borrow informally.\n\n## Constraints\n- Use only public sources; cite every fact; mark estimates as estimates and say what they rest on.\n- Founder constraints: bootstrapped, solo founder, 3 months to the first test, under US$500 for experiments.\n- Write the deliverable files as Markdown in ./startup-validator-output/ (create it if missing).\n- Write exactly two files in ./startup-validator-output/: validation-report.md and experiment-plan.md. Do not create any other file there.\n\n## Done-criteria\n- validation-report.md has these sections: Summary and recommendation; Problem; Target customer; Market evidence; Competitors and substitutes; Business model; Key risks; What would change the recommendation.\n- experiment-plan.md has 3 experiments, each with hypothesis, method, cost, duration and success threshold, all within the founder's budget.\n- Every factual claim in the report has a source or is marked as an estimate.\n- York's operations record (type ops_log, in Punk Records, not a file) confirms that validation-report.md and experiment-plan.md exist and have every required section, and lists any other file left in ./startup-validator-output/ as extra.",
+  "engine": {
+    "search_limit": 6,
+    "draft_words": 500,
+    "hitl_after_verdict": false
+  }
+}

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Christian Gonzales Komiya
+name: validate-examples
+
+on:
+  push:
+    paths:
+      - "examples/**"
+      - "flavors/02-langgraph/**"
+      - ".github/workflows/validate-examples.yml"
+  pull_request:
+    paths:
+      - "examples/**"
+      - "flavors/02-langgraph/**"
+      - ".github/workflows/validate-examples.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install ./flavors/02-langgraph pytest
+      - name: Run the demo tests
+        run: python -m pytest examples/startup-validator/tests -v
