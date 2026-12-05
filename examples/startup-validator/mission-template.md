@@ -6,6 +6,8 @@ Copyright 2026 Christian Gonzales Komiya
 
 Fill in `{{IDEA}}` and `{{FOUNDER_CONSTRAINTS}}`, then paste the goal block into the engine of any flavor. Everything the satellites need is inside the goal block: they only see the goal record, not this file.
 
+In flavor 02 the block is not pasted: pass this file to [run_flavor_02.py](run_flavor_02.py) with `--mission`; it reads the fenced block and the settings line below. Keep that settings line in its current form.
+
 ## Goal block (paste this as written)
 
 ```

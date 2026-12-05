@@ -22,8 +22,8 @@ Last done-criterion of the mission, verbatim:
 | `punk-03-edison` | `proposal` | The recommendation (go, no-go or pivot) and the plan for the two files: what each section will say, which findings it relies on, and the three experiments. |
 | `punk-02-lilith` | `critique` | A critique of the evidence (weak, missing or unsourced claims), of bias (survivorship, founder optimism) and of risks the proposal leaves out. Each blocking issue is stated so it can be addressed. |
 | `punk-01-shaka` | `verdict` | The verdict. Its reasoning cites findings and addresses every blocking critique. |
-| `punk-05-atlas` | `artifact` | Writes both files in `./startup-validator-output/` from the approved plan and records them as artifacts (location, traceability, how to verify). |
-| `punk-06-york` | `ops_log` | Checks that both files exist and have every required section, and lists any other file left in the output folder as extra. It does not delete files: in flavor 01 its tools are read and edit only. Records an ops_log in Punk Records (a record, not a file). |
+| `punk-05-atlas` | `artifact` | Writes both files in `./startup-validator-output/` from the approved plan and records them as artifacts (location, traceability, how to verify). In flavor 02 Atlas has file tools but no shell. |
+| `punk-06-york` | `ops_log` | Checks that both files exist and have every required section, and lists any other file left in the output folder as extra. It does not delete files: in flavor 01 its tools are read and edit only; in flavor 02 York only reads and lists files. Records an ops_log in Punk Records (a record, not a file). |
 
 ## validation-report.md
 

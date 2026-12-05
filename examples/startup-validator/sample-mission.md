@@ -8,6 +8,8 @@ The idea is fictional, chosen so that public evidence exists and the satellites 
 
 Two parts: the goal block, which you paste into the engine as written, and the settings, which are instructions for the engine and not part of the goal.
 
+In flavor 02 the block is not pasted: pass this file to [run_flavor_02.py](run_flavor_02.py) with `--mission`; it reads the fenced block and the settings line below. Keep that settings line in its current form.
+
 ## Goal block (paste this as written)
 
 ```

@@ -199,7 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\ngoal file (would be written): {goal_file}")
         if _output_folder_busy(workspace):
             print(f"warning: {workspace / OUTPUT_FOLDER} is not empty; a real run would refuse to start")
-        print("\ncommand:")
+        print("\nnote: the command below uses POSIX shell quoting; on Windows, run this script instead of copying it.")
+        print("command:")
         print(shlex.join(cmd))
         return 0
 
