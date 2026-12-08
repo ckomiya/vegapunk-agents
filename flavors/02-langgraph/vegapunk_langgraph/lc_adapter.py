@@ -67,4 +67,7 @@ class LangChainChatModel:
         if response.usage_metadata is not None:
             model = (response.response_metadata or {}).get("model_name") or (response.response_metadata or {}).get("model")
             usage = {"model": model, "usage": response.usage_metadata}
-        return ModelReply(text, tuple(calls), usage)
+        metadata = response.response_metadata if isinstance(response.response_metadata, dict) else {}
+        # Anthropic reports ``stop_reason``; OpenAI-compatible providers report ``finish_reason``
+        stop_reason = metadata.get("stop_reason") or metadata.get("finish_reason") or None
+        return ModelReply(text, tuple(calls), usage, stop_reason if isinstance(stop_reason, str) else None)

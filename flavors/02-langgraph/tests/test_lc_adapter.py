@@ -224,9 +224,9 @@ class UsageLog(Base):
         result = run_satellite(self.dir, model, RUNTIME_DIR, EchoBox())
         self.assertTrue(result["ok"])
         self.assertEqual(self.log(), [
-            {"call": 0, "kind": "main", "model": "m-1", "usage": {"n": 1}},
-            {"call": 1, "kind": "tool_round", "model": "m-1", "usage": {"n": 2}},
-            {"call": 2, "kind": "retry", "model": "m-1", "usage": {"n": 3}},
+            {"call": 0, "kind": "main", "model": "m-1", "usage": {"n": 1}, "stop_reason": None},
+            {"call": 1, "kind": "tool_round", "model": "m-1", "usage": {"n": 2}, "stop_reason": None},
+            {"call": 2, "kind": "retry", "model": "m-1", "usage": {"n": 3}, "stop_reason": None},
         ])
 
     def test_all_four_kinds_budget_exhausted_then_retry(self):
@@ -244,7 +244,7 @@ class UsageLog(Base):
     def test_gaps_keep_the_call_index(self):
         model = FakeModel([INVALID, with_usage(ModelReply(VALID, ()), 9)])
         run_satellite(self.dir, model, RUNTIME_DIR)
-        self.assertEqual(self.log(), [{"call": 1, "kind": "retry", "model": "m-1", "usage": {"n": 9}}])
+        self.assertEqual(self.log(), [{"call": 1, "kind": "retry", "model": "m-1", "usage": {"n": 9}, "stop_reason": None}])
 
     def test_usage_log_marks_the_context_as_used(self):
         from vegapunk_langgraph.satellite import _used

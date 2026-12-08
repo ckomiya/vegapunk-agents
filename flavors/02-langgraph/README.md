@@ -50,6 +50,8 @@ Missions live in `<workspace>/.vegapunk/missions/<id>` (add `.vegapunk/` to your
 
 **Stella's pauses.** When the mission needs a human decision, the command prints the pause (for an approval, the record and its sources), lists the valid decisions and asks for one at `decision>`. Some decisions ask for a note or a reason (`abort` and `incomplete` require a reason). Pressing Ctrl+C, or the end of the input, pauses the mission and exits with code 130.
 
+**Rework.** At the `ops_not_ready` pause (York set `ready_to_close` to false) the valid decisions are `rework`, `close`, `incomplete` and `abort`. Type `rework` at `decision>` to send the work back from OPERATIONS to Atlas for another pass; the prompt then asks for an optional note, and an empty one writes none. A note is saved as a record of Stella and reaches Atlas together with York's `ops_log`. The number of rework cycles is capped by `--max-rework-cycles N`; when it is not given, the default of `core/` applies (1). With `0` the decision is not offered and the pause only allows `close`, `incomplete` or `abort`. When the cap is used up, `rework` is no longer offered. `status` shows `rework cycles: <used>/<cap>`.
+
 **Resuming.** The disk is the truth: `resume` starts a new process from the mission folder and nothing is kept in memory between processes. After Ctrl+C, run the `Resume with:` line the command printed. Exit codes of `run` and `resume`: 0 the mission completed, 3 it ended failed, aborted or incomplete (the line `Mission <state>.` says which), 1 error during the run, 2 bad usage or setup, 130 paused. `status` always returns 0, whatever the state of the mission.
 
 ## Models
@@ -70,14 +72,14 @@ A value is `provider:model`: the provider is what comes before the first `:`, an
 ## Tools
 
 - **`punk-04-pythagoras`**: `web_search` (through `ddgs`). The budget is per research round, shared by all of Pythagoras's calls in that round (`--search-limit`); calls beyond it are denied.
-- **`punk-05-atlas`**: reads, lists and writes files inside the workspace (never in `.vegapunk/` or the mission folder); it can overwrite only files it wrote earlier in the same mission.
+- **`punk-05-atlas`**: reads, lists and writes files inside the workspace (never in `.vegapunk/` or the mission folder); it can overwrite only files it wrote earlier in the same mission. It also has `delete_file(path)`, which Atlas alone is offered. It deletes a single file, only if Atlas wrote it earlier in this mission (it uses the same check as overwriting). It refuses folders, missing files, files that existed before, files written by another satellite or in another mission, and paths outside the workspace. Deletions are traced in `tools/` like writes, do not count in the limit of 50 files per mission, and a path Atlas deleted may be written again.
 - **`punk-06-york`**: only reads and lists files, inside the workspace.
 
 The other satellites have no tools.
 
 ## Files of a mission
 
-`punk-records.json`, `events.jsonl`, `engine.json`, `contexts/`, `drafts/` and `search-ledger/` (the search budget), plus two folders that are not records: `tools/` (what the satellites' tools did) and `usage/` (the token usage logged per satellite call, which `status` totals). Stella's notes and reasons are kept inside the records.
+`punk-records.json`, `events.jsonl`, `engine.json`, `contexts/`, `drafts/` and `search-ledger/` (the search budget), plus two folders that are not records: `tools/` (what the satellites' tools did) and `usage/` (the token usage logged per satellite call, which `status` totals). Each line of `usage/` also has `stop_reason`: why the model stopped, exactly as the provider reports it (Anthropic's `stop_reason` or the `finish_reason` of OpenAI-compatible providers), or `null` if it reports none. It is not normalized, not totaled and not shown by `status`; a value such as `max_tokens` or `length` marks a reply that was cut off. Lines written before this field existed are still read. As before, a call whose model reports no usage writes no line, so it has no `stop_reason` either. Stella's notes and reasons are kept inside the records.
 
 ## Deliberate differences from flavor 01
 
@@ -120,8 +122,8 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 
 - `ddgs` sometimes returns "no results" for a valid query. The search retries it at once, up to 3 attempts in total, without using more budget; if all fail, the result is empty.
 - No prompt caching.
-- Atlas cannot delete a file it wrote by mistake; it can only overwrite it or say so in its record.
-- The `ops_not_ready` pause cannot send work back to Atlas yet: it only allows `close`, `incomplete` or `abort`.
+- The rework cycle and `delete_file` are tested only with synthetic models; they have not been exercised with a real model yet. Whether Atlas uses `delete_file` as intended and whether a rework fixes what York found are still unmeasured.
+- `delete_file` trusts the trace in `tools/`: a path Atlas wrote and deleted counts as written by Atlas for the rest of the mission.
 - Measured results are in [Measured runs](#measured-runs); the comparison with flavor 01 and with a single agent is still pending.
 
 ## Tests

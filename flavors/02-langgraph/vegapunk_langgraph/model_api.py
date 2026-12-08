@@ -45,6 +45,7 @@ class ModelReply:
     text: str
     tool_calls: tuple[ToolCall, ...] = ()
     usage: dict | None = None  # token accounting reported by the model, if any
+    stop_reason: str | None = None  # why generation stopped, as the provider reports it (not normalized)
 
 
 @runtime_checkable

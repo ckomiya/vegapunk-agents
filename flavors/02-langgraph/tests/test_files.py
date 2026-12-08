@@ -191,7 +191,7 @@ class Files(Base):
         d = self.mission("full")
         box = FileToolbox(self.ws, d, allow_write=False)
         self.assertEqual([s.name for s in box.specs()], ["read_file", "list_files"])
-        self.assertEqual([s.name for s in self.rw.specs()], ["read_file", "list_files", "write_file"])
+        self.assertEqual([s.name for s in self.rw.specs()], ["read_file", "list_files", "write_file", "delete_file"])
         york = FakeModel([ModelReply("", (call("write_file", path="a.txt", content="c"),)), OPS_READY])
         models = {PYTHAGORAS: FakeModel([FINDING]), EDISON: FakeModel([PROPOSAL_D]), LILITH: FakeModel([CRITIQUE_OK]),
                   SHAKA: FakeModel([VERDICT]), ATLAS: FakeModel([ARTIFACT]), YORK: york}

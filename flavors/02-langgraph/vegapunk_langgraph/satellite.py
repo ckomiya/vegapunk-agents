@@ -150,7 +150,8 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
                 folder = mission_dir / "usage"
                 folder.mkdir(parents=True, exist_ok=True)
                 usage_file = open(folder / f"{number}-{actor}.jsonl", "xb")
-            line = {"call": index, "kind": kind, "model": reply.usage.get("model"), "usage": reply.usage.get("usage")}
+            line = {"call": index, "kind": kind, "model": reply.usage.get("model"), "usage": reply.usage.get("usage"),
+                    "stop_reason": reply.stop_reason}
             usage_file.write((json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8"))
             usage_file.flush()
         return reply

@@ -7,7 +7,7 @@
 (which fails open) it fails CLOSED: if the budget cannot be read or claimed, no search is made.
 The search backend is injectable; ``default_search`` is the only code that imports ``ddgs``.
 
-``FileToolbox`` gives read_file / list_files (and write_file only for Atlas) over a workspace root. A single
+``FileToolbox`` gives read_file / list_files (and write_file and delete_file only for Atlas) over a workspace root. A single
 function, ``confine``, decides which paths are reachable; all three tools use it.
 """
 from __future__ import annotations
@@ -202,6 +202,12 @@ WRITE_SPEC = _spec(
     f"An existing file can be overwritten only if you wrote it earlier in this mission.",
     {"path": _PATH, "content": {"type": "string"}}, ["path", "content"],
 )
+DELETE_SPEC = _spec(
+    "delete_file",
+    "Delete a file that you wrote earlier in this mission. It cannot delete folders, files you did not write, "
+    "or files that existed before the mission.",
+    {"path": _PATH}, ["path"],
+)
 
 
 class FileToolbox:
@@ -212,15 +218,18 @@ class FileToolbox:
         self.writes = 0
 
     def specs(self) -> list[ToolSpec]:
-        return [READ_SPEC, LIST_SPEC] + ([WRITE_SPEC] if self.allow_write else [])
+        return [READ_SPEC, LIST_SPEC] + ([WRITE_SPEC, DELETE_SPEC] if self.allow_write else [])
 
     def _rel(self, resolved: Path) -> str:
         return PurePosixPath(resolved.relative_to(self.workspace_root.resolve())).as_posix()
 
     def run(self, call: ToolCall) -> ToolResult:
         try:
-            handler = {"read_file": self._read, "list_files": self._list, "write_file": self._write}.get(call.name)
-            if handler is None or (call.name == "write_file" and not self.allow_write):
+            handler = {
+                "read_file": self._read, "list_files": self._list,
+                "write_file": self._write, "delete_file": self._delete,
+            }.get(call.name)
+            if handler is None or (call.name in ("write_file", "delete_file") and not self.allow_write):
                 return ToolResult(call.id, f"unknown tool: {call.name!r}", True)
             args = call.args if isinstance(call.args, dict) else None
             if args is None:
@@ -284,6 +293,25 @@ class FileToolbox:
                 except (PathRejected, KeyError, TypeError, ValueError):
                     continue
         return False
+
+    def _delete(self, args: dict) -> str:
+        """Delete a file Atlas wrote in this mission (same source of truth as ``write_file``).
+
+        Deletions do not count in ``WRITE_MAX_COUNT``. ``_written_before`` is unchanged, so a deleted path
+        still counts as written by Atlas: it may be written again, and deleted again once rewritten.
+        """
+        self._check_keys(args, {"path"}, {"path"})
+        target = confine(args["path"], self.workspace_root, self.mission_dir)
+        if target.is_dir():
+            raise ValueError(f"path {args['path']!r} is a folder: only files can be deleted")
+        if not target.exists():
+            raise ValueError(f"path {args['path']!r} does not exist")
+        if not target.is_file():
+            raise ValueError(f"path {args['path']!r} is not a regular file")
+        if not self._written_before(target):
+            raise ValueError(f"path {args['path']!r}: file was not written by {ATLAS} in this mission")
+        target.unlink()
+        return f"deleted {self._rel(target)}"
 
     def _write(self, args: dict) -> str:
         self._check_keys(args, {"path", "content"}, {"path", "content"})
