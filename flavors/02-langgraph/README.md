@@ -50,7 +50,7 @@ Missions live in `<workspace>/.vegapunk/missions/<id>` (add `.vegapunk/` to your
 
 **Stella's pauses.** When the mission needs a human decision, the command prints the pause (for an approval, the record and its sources), lists the valid decisions and asks for one at `decision>`. Some decisions ask for a note or a reason (`abort` and `incomplete` require a reason). Pressing Ctrl+C, or the end of the input, pauses the mission and exits with code 130.
 
-**Resuming.** The disk is the truth: `resume` starts a new process from the mission folder and nothing is kept in memory between processes. After Ctrl+C, run the `Resume with:` line the command printed. Exit codes: 0 done, 1 error during the run, 2 bad usage or setup, 130 paused.
+**Resuming.** The disk is the truth: `resume` starts a new process from the mission folder and nothing is kept in memory between processes. After Ctrl+C, run the `Resume with:` line the command printed. Exit codes of `run` and `resume`: 0 the mission completed, 3 it ended failed, aborted or incomplete (the line `Mission <state>.` says which), 1 error during the run, 2 bad usage or setup, 130 paused. `status` always returns 0, whatever the state of the mission.
 
 ## Models
 

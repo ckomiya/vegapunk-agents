@@ -4,7 +4,8 @@
 
 ``run`` creates a mission and executes it, ``resume`` continues one from the disk (a NEW runner: the
 disk is the truth, nothing is kept in memory between processes) and ``status`` reads one.
-Exit codes: 0 done, 1 error during the run, 2 bad usage or setup, 130 paused (Ctrl+C or end of input).
+Exit codes: 0 completed, 3 failed, aborted or incomplete, 1 error during the run, 2 bad usage or setup,
+130 paused (Ctrl+C or end of input). ``status`` always returns 0.
 """
 from __future__ import annotations
 
@@ -186,7 +187,7 @@ def _drive(runner: MissionRunner, mission_dir: Path, runtime_dir: Path, input_fn
     _say(output)
     _say(output, f"Mission {result['terminal']}.")
     _print_usage(output, mission_dir)
-    return 0
+    return 0 if result["terminal"] == "completed" else 3  # failed, aborted and incomplete are not a success
 
 
 def _execute(args, mission_dir: Path, input_fn, output, model_factory, search_fn) -> int:

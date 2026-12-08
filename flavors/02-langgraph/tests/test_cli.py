@@ -13,7 +13,7 @@ from pathlib import Path
 from _common import FLAVOR_DIR
 from test_graph import (
     ARTIFACT, ATLAS, CRITIQUE_OK, EDISON, FINDING, GOAL, LILITH, OPS_NOT_READY, PROPOSAL_D, PYTHAGORAS, SATELLITES,
-    SHAKA, VERDICT, YORK, Base,
+    SHAKA, VERDICT, YORK, Base, drafts,
 )
 from vegapunk_langgraph.cli import main
 from vegapunk_langgraph.model_api import FakeModel, ModelReply, ToolCall
@@ -92,9 +92,22 @@ class Cli(Base):
     def resume_line(self):
         return f"Paused. Resume with: vegapunk-lg resume --workspace {self.ws} --mission-dir {self.mission_dir}"
 
+    def disk_status(self) -> str:
+        code, out, _ = self.run_cli(["status", "--mission-dir", str(self.mission_dir)])
+        self.assertEqual(code, 0, out)  # status always returns 0
+        return next(l for l in out.splitlines() if l.startswith("status: "))[len("status: "):]
+
+    def run_failed(self):
+        rejected = drafts(SHAKA, "verdict", "Rejected.", verdict="REJECTED", confidence=0.9)
+        return self.run_cli(self.run_args(), [], scripts=self.scripts(**{SHAKA: [rejected]}))
+
+    def run_incomplete(self):
+        return self.run_cli(self.run_args(), ["approve", "", "incomplete", "Out of scope."])
+
     def test_full_mission_to_completed(self):
         code, out, _ = self.run_cli(self.run_args(), ["approve", "Go ahead.", "close"])
         self.assertEqual(code, 0, out)
+        self.assertEqual(self.disk_status(), "completed")
         self.assertIn("== Pause: approval", out)
         self.assertIn("== Pause: ops_not_ready", out)
         self.assertIn("valid decisions:", out)
@@ -140,11 +153,46 @@ class Cli(Base):
 
     def test_abort_without_reason_asks_again(self):
         code, out, _ = self.run_cli(self.run_args(), ["abort", "", "   ", "Not needed."])
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 3, out)
+        self.assertEqual(self.disk_status(), "aborted")
         self.assertEqual(out.count("a reason is required"), 2)
         self.assertIn("Mission aborted.", out)
         events = (self.mission_dir / "events.jsonl").read_text(encoding="utf-8")
         self.assertIn("Not needed.", events)
+
+    def test_rejected_verdict_is_failed_with_code_3(self):
+        code, out, _ = self.run_failed()
+        self.assertEqual(code, 3, out)
+        self.assertIn("Mission failed.", out)
+        self.assertEqual(self.disk_status(), "failed")
+
+    def test_incomplete_decision_is_code_3(self):
+        code, out, _ = self.run_incomplete()
+        self.assertEqual(code, 3, out)
+        self.assertIn("Mission incomplete.", out)
+        self.assertEqual(self.disk_status(), "incomplete")
+
+    def test_resume_on_a_completed_mission_is_code_0(self):
+        code, out, _ = self.run_cli(self.run_args(), ["approve", "", "close"])
+        self.assertEqual(code, 0, out)
+        code, out, _ = self.run_cli(self.resume_args())
+        self.assertEqual(code, 0, out)
+        self.assertIn("Mission completed.", out)
+        self.assertEqual(self.disk_status(), "completed")
+
+    def test_resume_on_a_failed_mission_is_code_3(self):
+        code, out, _ = self.run_failed()
+        self.assertEqual(code, 3, out)
+        code, out, _ = self.run_cli(self.resume_args())
+        self.assertEqual(code, 3, out)
+        self.assertIn("Mission failed.", out)
+        self.assertEqual(self.disk_status(), "failed")
+
+    def test_status_on_a_failed_mission_is_code_0(self):
+        self.run_failed()
+        code, out, _ = self.run_cli(["status", "--mission-dir", str(self.mission_dir)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("status: failed", out)
 
     def test_standard_mission_builds_no_models_for_atlas_and_york(self):
         code, out, _ = self.run_cli(self.run_args("standard"), ["approve", ""])
