@@ -5,7 +5,7 @@
 
 This document is the canonical protocol of `vegapunk-agents`. Flavors implement it; they never redefine it. Normative keywords (MUST, SHOULD, MAY) are used in the RFC 2119 sense. Data formats are defined in [`schemas/`](schemas/) and explained in [`punk-records.md`](punk-records.md).
 
-Specification version: 0.4.0
+Specification version: 0.5.0
 
 ## Definition
 
@@ -25,7 +25,7 @@ The pattern combines three ideas: a blackboard-style shared memory (`punk-record
 | `punk-02-lilith` | Lilith | Critique / red teaming: devil's advocate, finds flaws and biases | Skepticism | `goal`, `finding`, `proposal`, `critique`, `revision`, `flag`, `note` | `critique`, `flag`, `refusal`, `note` |
 | `punk-03-edison` | Edison | Ideation & strategy: unfiltered brainstorming, initial solution design, revisions | Divergent optimism | `goal`, `finding`, `proposal`, `critique`, `revision`, `verdict`, `flag`, `note` | `proposal`, `revision`, `flag`, `refusal`, `note` |
 | `punk-04-pythagoras` | Pythagoras | Research & data: sources, metrics, structures findings | Evidence over opinion | `goal`, `finding`, `critique`, `flag`, `note` | `finding`, `flag`, `refusal`, `note` |
-| `punk-05-atlas` | Atlas | Execution / brute force: high-volume work (mass code, assets, batches) | Throughput over elegance | `goal`, `finding`, `proposal`, `revision`, `verdict`, `approval`, `flag`, `note` | `artifact`, `flag`, `refusal`, `note` |
+| `punk-05-atlas` | Atlas | Execution / brute force: high-volume work (mass code, assets, batches) | Throughput over elegance | `goal`, `finding`, `proposal`, `revision`, `verdict`, `approval`, `artifact`, `ops_log`, `flag`, `note` | `artifact`, `flag`, `refusal`, `note` |
 | `punk-06-york` | York | Operations & maintenance: cleanup, formatting, logs, deliverable checks | Tidiness and completeness | all | `ops_log`, `flag`, `refusal`, `note` |
 
 `stella` reads all records and writes `goal`, `approval`, `flag` and `note`.
@@ -122,6 +122,7 @@ stateDiagram-v2
     HITL_APPROVAL --> EXECUTION : punk-05-atlas
     EXECUTION --> OPERATIONS : punk-06-york
     OPERATIONS --> COMPLETED : ready_to_close, or stella closes
+    OPERATIONS --> EXECUTION : stella decides rework and cycles used below max_rework_cycles
     COMPLETED --> [*]
     INCOMPLETE --> [*]
     FAILED --> [*]
@@ -140,8 +141,8 @@ stateDiagram-v2
 | `REVISION` | `punk-03-edison` | `revision` | a revision is written |
 | `VERDICT` | `punk-01-shaka` | `verdict` | a verdict is written |
 | `HITL_APPROVAL` | `stella` | `approval` | Stella approves (or aborts) |
-| `EXECUTION` | `punk-05-atlas` | `artifact` | artifacts are written |
-| `OPERATIONS` | `punk-06-york` | `ops_log` | the ops log says `ready_to_close: true`, or `stella` decides at the pause |
+| `EXECUTION` | `punk-05-atlas` | `artifact` | artifacts are written (the phase is entered again after each `rework`) |
+| `OPERATIONS` | `punk-06-york` | `ops_log` | the ops log says `ready_to_close: true`, or `stella` decides at the pause (`close`, `rework`, `incomplete` or `aborted`) |
 | `COMPLETED` / `INCOMPLETE` / `FAILED` / `ABORTED` | — | — | terminal |
 
 ### Rules
@@ -166,7 +167,7 @@ stateDiagram-v2
 - **Refusals.** A satellite that cannot do what its phase asks writes a `refusal` instead of the expected record. It MUST NOT write an empty or placeholder record (for example an `artifact` saying that nothing was produced).
   - A `refusal` does not complete the phase. The flavor MUST stop, emit `hitl_requested` with `kind: "refusal"` and wait for `stella`, who chooses `reactivate`, `incomplete` or `aborted`.
   - `reactivate` runs the same satellite again and is valid only if `stella` supplies, with the decision, a `note` saying what was missing or how to proceed. A reactivated satellite does not receive `refusal` records in its context unless its "Reads" column includes them (`punk-01-shaka` and `punk-06-york` do read them), and a refusal adds nothing it lacked, so without the note it would face the same situation and refuse again. Flavors MUST NOT accept `reactivate` without that note.
-  - Each satellite may be reactivated once per entry into a phase (every pass of `CRITIQUE` or `REVISION` and every research round is a new entry). If it refuses again within the same entry, only `incomplete` and `aborted` are valid.
+  - Each satellite may be reactivated once per entry into a phase (every pass of `CRITIQUE` or `REVISION`, every research round and every re-entry into `EXECUTION` or `OPERATIONS` after a `rework` is a new entry). If it refuses again within the same entry, only `incomplete` and `aborted` are valid.
   - The flavor and any AI coordinator MUST NOT retry a refused task on their own or reassign it to another satellite.
   - A draft that fails validation is NOT a refusal; the flavor's retry policy handles it.
 - **Flags.** Any author MAY write a `flag` in any phase, alongside the record the phase expects (as with a `note`). Its `refs` point to the suspect records and its content says why.
@@ -177,7 +178,12 @@ stateDiagram-v2
   - Flagged records are not removed (append-only).
 - **Operations check.** Every `ops_log` states `ready_to_close`.
   - `true`: the mission moves to `COMPLETED`.
-  - `false`: the flavor MUST stop, emit `hitl_requested` with `kind: "ops_not_ready"` and wait for `stella`, who chooses `close` (`COMPLETED`; the `ops_log` stays on record), `incomplete` or `aborted`. An AI coordinator never closes the mission on its own.
+  - `false`: the flavor MUST stop, emit `hitl_requested` with `kind: "ops_not_ready"` and wait for `stella`, who chooses `rework`, `close` (`COMPLETED`; the `ops_log` stays on record), `incomplete` or `aborted`. `rework` is offered only while the cycles used are fewer than `mission.max_rework_cycles`; once the cap is reached, only `close`, `incomplete` and `aborted` are valid. An AI coordinator never closes the mission or decides `rework` on its own.
+- **Rework (since 0.5.0).** `mission.max_rework_cycles` is an optional integer (>= 0) that caps how many times `stella` may send the work back from `OPERATIONS` to `EXECUTION`. An absent value means 0 (no rework), so a mission written before 0.5.0 behaves as it did. New missions use 1 by default. If the context of a satellite holds several `ops_log` or `artifact` records, the most recent one is the current one.
+  - `rework` adds no phase: it is the edge `OPERATIONS` → `EXECUTION`. The events, in this order, are: `hitl_resolved` with `decision: "rework"`; optionally, the `record_written` of a `note` by `stella` whose `refs` are the `ops_log` that raised the pause; `phase_changed` `OPERATIONS` → `EXECUTION`; `satellite_activated` of `punk-05-atlas` (if the flavor emits that event).
+  - The cycles used are the number of `hitl_resolved` events with `decision: "rework"`. They are derived from the events and not stored.
+  - `punk-05-atlas` MUST write a new `artifact` (the existing rule of the phase). Nothing is edited: the earlier `artifact` and the `ops_log` stay on record (append-only).
+  - `punk-06-york` then checks again. `ready_to_close: true` moves the mission to `COMPLETED` without a pause; `false` raises the same `ops_not_ready` pause, with `rework` offered again only if cycles remain.
 - **Incomplete.** `INCOMPLETE` is terminal (`state.status: "incomplete"`) and is reached only by `stella`'s decision at a refusal or `ops_not_ready` pause; the flavor emits `mission_incomplete` with a `reason`.
   - It means that work was done but the goal was not fully met. It is distinct from `FAILED` (a `REJECTED` verdict or an unrecoverable error) and from `ABORTED`.
   - An `INCOMPLETE` mission keeps all its records.
@@ -216,12 +222,12 @@ Extraction relaxes what an engine accepts, not what a satellite is asked to prod
 |---|---|---|
 | `approval` | the mission enters `HITL_APPROVAL` | `approved`, `aborted` |
 | `refusal` | a satellite writes a `refusal` | `reactivate` (with a `note`), `incomplete`, `aborted` |
-| `ops_not_ready` | an `ops_log` has `ready_to_close: false` | `close`, `incomplete`, `aborted` |
+| `ops_not_ready` | an `ops_log` has `ready_to_close: false` | `rework` (optional `note`; only while cycles used < `max_rework_cycles`), `close`, `incomplete`, `aborted` |
 
 - A flavor MUST emit `hitl_requested`, with its `kind`, when it pauses, and `hitl_resolved` when `stella` answers. It MUST NOT accept a decision that is not valid for that `kind`.
 - A `refusal` or `ops_not_ready` pause is not a lifecycle state: `state.phase` stays in the phase that raised it until `stella` decides.
 - `hitl_resolved` MUST be emitted before the `record_written` event of any `note` or `approval` that `stella` writes as part of the decision.
-- After `reactivate`, the flavor emits `satellite_activated` again (if it emits that event).
+- After `reactivate`, the flavor emits `satellite_activated` again (if it emits that event). After `rework`, it does so for `punk-05-atlas`, after the `phase_changed` event.
 
 ## Flavor compliance checklist
 
@@ -234,7 +240,7 @@ Every flavor MUST implement:
 - [ ] Shaka's verdict rules, including the forced `APPROVED`/`REJECTED` choice once the loop limit is reached.
 - [ ] Refusals: the pause for `stella`, `reactivate` only with her `note`, the limit of one reactivation per phase entry, and no automatic retry or reassignment.
 - [ ] Flags: the verdict gate on `flag_resolutions`, and later flags in the final report.
-- [ ] The `ready_to_close` check of every `ops_log`, with its `ops_not_ready` pause.
+- [ ] The `ready_to_close` check of every `ops_log`, with its `ops_not_ready` pause, in which `rework` is offered according to the cap `max_rework_cycles` (absent means 0), with the event order described in "Rework".
 - [ ] `punk-records` as the only communication channel: no direct satellite-to-satellite messages.
 - [ ] Append-only records that validate against `schemas/punk-records.schema.json`, including the author → record-type permissions.
 - [ ] Event emission conforming to `schemas/event.schema.json`, as one JSON object per line (`events.jsonl`). At minimum: `mission_started`, `phase_changed` (with `research_round` into `RESEARCH`), `record_written`, `hitl_requested` (with `kind`), `hitl_resolved` and exactly one terminal event (`mission_completed`, `mission_incomplete`, `mission_failed` or `mission_aborted`). `satellite_activated` and `satellite_idle` SHOULD be emitted, and only for satellites, never for `stella`. A `satellite_idle` event MAY carry `payload.delivery` (see "Delivery extraction"); it is present only when an extraction happened.

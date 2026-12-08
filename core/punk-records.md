@@ -12,7 +12,7 @@ A Punk Records document has four top-level fields:
 | Field | Content |
 |---|---|
 | `schema_version` | Version of the document format: `"0.3.0"`. The format changed in specification 0.3.0: a document of format `"0.1.0"` is not valid, the 0.3 tools do not read it, and there is no migration |
-| `mission` | `id`, `goal`, `mode` (`light`/`standard`/`full`), `roster` (satellite ids), `constraints`, `max_iterations` (default 2), `research_rounds` (default 1), `created_at` |
+| `mission` | `id`, `goal`, `mode` (`light`/`standard`/`full`), `roster` (satellite ids), `constraints`, `max_iterations` (default 2), `research_rounds` (default 1), optional `max_rework_cycles` (integer >= 0; absent means 0; new missions use 1 by default), `created_at` |
 | `state` | `phase` (lifecycle state), `iteration`, `research_round`, `status` (`active`/`completed`/`incomplete`/`failed`/`aborted`), `updated_at` |
 | `records` | Ordered array of records |
 

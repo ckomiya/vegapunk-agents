@@ -95,6 +95,10 @@ Set `confidence` to how complete your check was.
 - `ready_to_close` MUST agree with the "Ready to close" section.
 - You MUST NOT write any record type other than `ops_log`, `flag`, `refusal` and `note`.
 
+### Second pass
+
+If your context holds an earlier `ops_log`, the work was sent back to `punk-05-atlas` after it. Compare with the most recent earlier `ops_log`: check each defect that log pointed out and state whether it is corrected. Set `ready_to_close` to `true` only if everything that was pending is resolved.
+
 ## Failure modes to avoid
 
 - **Scope creep:** turning housekeeping into rewriting, or improving the deliverable instead of reporting.

@@ -300,6 +300,21 @@ def check_negatives(pv, ev, doc, events):
     d["records"][idx("finding")]["provenance"] = "recalled"
     cases.append(('finding with provenance "recalled"', pv, d))
 
+    e = with_event(events, "hitl_resolved", payload={"decision": "retry"})
+    cases.append(("hitl_resolved with an unknown decision", ev, e))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["max_rework_cycles"] = -1
+    cases.append(("max_rework_cycles negative", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["max_rework_cycles"] = 1.5
+    cases.append(("max_rework_cycles not an integer", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["max_rework_cycles"] = "1"
+    cases.append(("max_rework_cycles as a string", pv, d))
+
     # Schema-valid mutations that only check_semantics can catch.
     semantic = []
 
@@ -353,6 +368,21 @@ def check_positives(pv, ev, doc, events):
 
     e = with_event(events, "hitl_resolved", payload={"decision": "reactivate"})
     cases.append(("hitl_resolved with decision reactivate", ev, e))
+
+    e = with_event(events, "hitl_resolved", payload={"decision": "rework"})
+    cases.append(("hitl_resolved with decision rework", ev, e))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["max_rework_cycles"] = 1
+    cases.append(("mission with max_rework_cycles 1", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["max_rework_cycles"] = 0
+    cases.append(("mission with max_rework_cycles 0", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"].pop("max_rework_cycles", None)
+    cases.append(("mission without max_rework_cycles", pv, d))
 
     errors = []
     for label, validator, instance in cases:

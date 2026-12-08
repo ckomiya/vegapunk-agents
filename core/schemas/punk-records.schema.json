@@ -32,6 +32,11 @@
           "default": 1,
           "description": "Maximum number of times the mission may enter RESEARCH."
         },
+        "max_rework_cycles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optional. Maximum number of times stella may send the work back from OPERATIONS to EXECUTION (rework). Absent means 0."
+        },
         "created_at": { "$ref": "#/$defs/timestamp" }
       }
     },
