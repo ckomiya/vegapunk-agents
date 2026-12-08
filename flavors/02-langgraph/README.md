@@ -9,7 +9,7 @@ Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pat
 
 ## Status
 
-In development; runs end to end with real models — short Standard missions were run on DeepSeek and Claude Haiku; not released; the measured comparison with flavor 01 is pending.
+In development; on `main` and not released. It runs end to end with real models and has measured runs, from short Standard missions to one full Startup Validator run; see [Measured runs](#measured-runs). The comparison with flavor 01 and with a single agent is pending.
 
 ## What it is
 
@@ -90,11 +90,39 @@ The other satellites have no tools.
 - `abort` requires a reason.
 - The pause after a double satellite failure lives only in memory, as in flavor 01.
 
+## Measured runs
+
+Dates are local dates in Lima. Unless a row says otherwise, the models are the defaults (Claude Sonnet 5.5 for `punk-01-shaka` to `punk-04-pythagoras`, Claude Haiku 5.5 for `punk-05-atlas` and `punk-06-york`).
+
+| Date | Mission | Models | Result | Tokens |
+|---|---|---|---|---|
+| 2026-12-04 | Short Standard mission | DeepSeek | completed | 44,480 |
+| 2026-12-04 | Short Standard mission | Claude Haiku 5.5 for all satellites | completed; the search budget denied a third search | 75,421 |
+| 2026-12-05 | Startup Validator, trimmed | defaults | first run: rejected by Shaka at the iteration limit (inconclusive) | 143,849 |
+| 2026-12-05 | Startup Validator, trimmed | defaults | second run: completed, passed 9 of 9 criteria | 257,246 |
+| 2026-12-07 | Startup Validator, unchanged (L1) | defaults | completed, but fails 1 of 8 criteria | 832,734 |
+
+**Short Standard mission (2026-12-04).** The goal was "Pick a naming scheme for the files in a shared team folder.", with 1 iteration, 1 research round and a search limit of 2. It ran twice. With DeepSeek the mission completed and used 44,480 tokens. With Claude Haiku 5.5 for all satellites it completed and used 75,421 tokens, and the search budget denied a third search: the first denial seen in a real run.
+
+**Startup Validator, trimmed (2026-12-05).** The same goal as the Startup Validator demo, in full mode with `max_iterations` 2, `research_rounds` 1 and a search limit of 2. The criteria were fixed before running, and so was a repeat rule: a rejection at the iteration limit counts as inconclusive. The first run was rejected by Shaka at the iteration limit after a grounded critique by Lilith (a legitimate rejection, so it was repeated) and used 143,849 tokens. The second run completed and passed all 9 criteria: Atlas wrote exactly the two deliverables at the first attempt, York read them and set `ready_to_close` to true. It used 257,246 tokens.
+
+**Startup Validator, unchanged (L1, 2026-12-07).** The demo as it is in the repository: full mode, 3 iterations, 2 research rounds and 6 searches per round. It was measured against the same 8 criteria as flavor 01's P13 run (see [Measured runs](../01-claude-code/README.md#measured-runs) in the flavor 01 README), fixed before running, with two independent measuring scripts written before the run (they are not in the repository). Both agree: the run fails 1 of 8 criteria, and 7 pass. The mission completed; both rounds used 6 of 6 searches and none was denied; the citation check (rules R1–R4) found no violations. The failed criterion is the one about the files: Atlas wrote a third file, a note it created by mistake and, with no delete tool, could only relabel; it said so in its record. York read all the files, answered the 5 "Apply at execution" points and set `ready_to_close` to false, naming three real defects: the extra file, a threshold stated as 30 and as 40 requests, and four thresholds without a stated basis. The `ops_not_ready` pause only allows `close`, `incomplete` or `abort`, so the mission was closed; flavor 01's P13 showed the same design limit. The run used 832,734 tokens in 28 model calls, 42% of them by Atlas, mostly in rewrites, with no prompt caching.
+
+**Limits.**
+
+- L1 is one run, and each of the other configurations was run once or twice. They show that the chain works, not how often, and not the quality of the content.
+- The token figure of L1 is not comparable with flavor 01's P13 (7,055,516 tokens). The gap comes mostly from Claude Code's base context and flavor 01's LLM engine, so it is not evidence that the pattern is cheaper.
+- The search engine differs: flavor 02 uses `ddgs` and flavor 01 uses WebSearch.
+- There is no comparison with a single agent yet.
+- The two measuring scripts of L1 are not in the repository, so the measurement cannot be repeated from it.
+
 ## Known limitations
 
 - `ddgs` sometimes returns "no results" for a valid query. The search retries it at once, up to 3 attempts in total, without using more budget; if all fail, the result is empty.
 - No prompt caching.
-- Measured results (cost, tokens, quality against flavor 01) are pending.
+- Atlas cannot delete a file it wrote by mistake; it can only overwrite it or say so in its record.
+- The `ops_not_ready` pause cannot send work back to Atlas yet: it only allows `close`, `incomplete` or `abort`.
+- Measured results are in [Measured runs](#measured-runs); the comparison with flavor 01 and with a single agent is still pending.
 
 ## Tests
 

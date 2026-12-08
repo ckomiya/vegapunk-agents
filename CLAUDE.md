@@ -6,7 +6,7 @@
 It splits reasoning across six biased specialist satellites that share a central memory (Punk Records),
 supervised by a human orchestrator (Stella). One spec (`core/`) is implemented by several runtimes (`flavors/`).
 
-**Current phase: Phase 3 — in progress (v0.4.0).** Done: the shared core refactor (`punk_core`), the block B structure fixes (specification 0.4.0) and one complete real run (P13). Pending: the LangGraph flavor and its Startup Validator demo.
+**Current phase: Phase 3 — in progress (v0.4.0).** Done: the shared core refactor (`punk_core`), the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the Startup Validator demo runner (on `main`, not released), and one measured full run of flavor 02 (fails 1 of 8 criteria). Pending: a post-execution review cycle in the specification and both flavors, a new measured full run, and a comparison with a single agent.
 
 ## Hard constraints
 

@@ -21,7 +21,8 @@ The framework is use-case agnostic and implementation agnostic: one specificatio
 
 ### What you can try today
 
-- **Run a mission with Claude Code (flavor 01).** This is the only complete path today: [`flavors/01-claude-code`](flavors/01-claude-code/README.md).
+- **Run a mission with Claude Code (flavor 01).** This is the only released path: [`flavors/01-claude-code`](flavors/01-claude-code/README.md).
+- **Run a mission with LangGraph (flavor 02).** It is on `main` and not released yet. It runs without Claude Code and needs an Anthropic or DeepSeek API key: see [Quick start (flavor 02)](#quick-start-flavor-02).
 - **Check the repo without a model.** `python core/tools/validate_core.py` validates the core spec, and `python -B -m unittest discover -s flavors/01-claude-code/tests` runs the flavor's test suite (it takes several minutes). Both need no model and no network. Install the dev dependencies first: `pip install -r core/tools/requirements.txt`.
 - **Read evidence from real runs.** The measured missions (tokens, calls, outcomes) are in the [flavor README](flavors/01-claude-code/README.md#measured-runs), and the release notes of [v0.3.0](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.0) and [v0.3.1](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.1) describe what changed and what was observed.
 
@@ -56,15 +57,25 @@ The framework is use-case agnostic and implementation agnostic: one specificatio
 
 Step 5 requires Claude Code; steps 1–4 do not.
 
+### Quick start (flavor 02)
+
+Flavor 02 is on `main` and is not part of a release yet. It runs the pattern as a LangGraph graph, without Claude Code, and needs Python 3.12+ and an Anthropic or DeepSeek API key.
+
+1. Install it as the [flavor 02 README](flavors/02-langgraph/README.md#install) describes.
+2. Run a mission with the `vegapunk-lg` command ([Run](flavors/02-langgraph/README.md#run)), or run the Startup Validator demo as [Run with flavor 02](examples/startup-validator/README.md#run-with-flavor-02) explains.
+
+A run calls real models and spends tokens. The measured runs are in the flavor 02 README, section [Measured runs](flavors/02-langgraph/README.md#measured-runs).
+
 ### What is coming
 
-The LangGraph flavor and a Startup Validator demo that runs without Claude Code are planned for a later release; the visualizer comes after that.
+The LangGraph flavor and the Startup Validator runner are on `main` but not released yet. Next come a post-execution review cycle in the specification and both flavors (York's findings can send work back for a capped correction), then a new measured full run and a comparison with a single agent. The visualizer comes after that.
 
 ### Requirements and notes
 
-- Python 3.10+ and `jsonschema` (flavor 01). Claude Code v2.1.271+ is recommended; older versions work but cost more tokens.
-- A Claude subscription (Pro or Max) or an API key.
-- A full mission uses a lot of tokens: with a subscription it counts toward your plan's usage limits, and with an API key you pay per token. The measured runs range from about 1 million tokens (light mode) to about 10.8 million (full mode), where it was recorded, the engine accounted for most of it (82–98% of tokens); see [Usage and cost](flavors/01-claude-code/README.md#usage-and-cost) and [When not to use it](#when-not-to-use-it). Start with light mode.
+- Flavor 01: Python 3.10+ and `jsonschema`. Claude Code v2.1.271+ is recommended; older versions work but cost more tokens.
+- Flavor 02: Python 3.12+ and an Anthropic or DeepSeek API key.
+- Flavor 01 also needs a Claude subscription (Pro or Max) or an API key.
+- A full mission with flavor 01 uses a lot of tokens: with a subscription it counts toward your plan's usage limits, and with an API key you pay per token. The measured runs range from about 1 million tokens (light mode) to about 10.8 million (full mode), where it was recorded, the engine accounted for most of it (82–98% of tokens); see [Usage and cost](flavors/01-claude-code/README.md#usage-and-cost) and [When not to use it](#when-not-to-use-it). Start with light mode.
 - You are Stella: the satellites never act on their own. Critical actions, such as approving the plan before execution, wait for your decision.
 
 ## Architecture overview
@@ -145,7 +156,7 @@ Caveats:
 - The rubric and the partially blind reading were done by a model.
 - Decision quality was not measured.
 
-Other flavors are not measured yet, so nothing is claimed about them. Details: [Post 2](https://dev.to/ckomiya/six-agents-one-blackboard-what-i-saw-in-their-blocks-refusals-and-verdicts-24ck).
+Flavor 02 has one measured full run of the Startup Validator ([Measured runs](flavors/02-langgraph/README.md#measured-runs)) but no comparison with a single agent yet, so nothing is claimed about how it compares. The other flavors are not measured. Details: [Post 2](https://dev.to/ckomiya/six-agents-one-blackboard-what-i-saw-in-their-blocks-refusals-and-verdicts-24ck).
 
 ## Flavors
 
@@ -154,7 +165,7 @@ A flavor is an implementation of the `core/` spec on a specific runtime.
 | Flavor | Folder | Status |
 |--------|--------|--------|
 | Claude Code (native) | `flavors/01-claude-code` | ✅ Available (v0.4.0) |
-| LangGraph | `flavors/02-langgraph` | 🚧 Planned |
+| LangGraph | `flavors/02-langgraph` | 🚧 On main, unreleased |
 | CrewAI | `flavors/03-crewai` | 🚧 Planned |
 | Anthropic SDK | `flavors/04-anthropic-sdk` | 🚧 Planned |
 
@@ -197,7 +208,9 @@ vegapunk-agents/
 - [x] Phase 1 — Core spec & prompts
 - [x] Phase 2 — Claude Code native flavor
 - [x] Phase 2.5 — Core v0.3: `refusal` records that pause the mission, finding provenance, flags that gate the verdict, research rounds, York's `ready_to_close` and an `incomplete` state.
-- [ ] Phase 3 — LangGraph flavor + Startup Validator demo
+- [ ] Phase 3 — LangGraph flavor + Startup Validator demo (in progress)
+  - Done: the shared `punk_core` refactor, the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the demo runner (on `main`, not released), and one measured full run of flavor 02.
+  - Next: a post-execution review cycle, a new measured full run, and a comparison with a single agent.
 - [ ] Phase 4 — Egghead Monitor visualizer
 - [ ] Phase 5 — CrewAI & Anthropic SDK flavors
 
@@ -210,7 +223,7 @@ The story behind the design decisions, with measured runs, is published as a ser
 
 ## Contributing
 
-Contributions are welcome: the core spec and flavor 01 exist, and the next work is Phase 3. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. Please read `CLAUDE.md` for the project's ground rules, especially the decoupling rule.
+Contributions are welcome: the core spec and flavor 01 are released, flavor 02 is on `main`, and the next work is the rest of Phase 3. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. Please read `CLAUDE.md` for the project's ground rules, especially the decoupling rule.
 
 ## License
 

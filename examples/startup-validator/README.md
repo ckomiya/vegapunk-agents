@@ -6,7 +6,7 @@ Copyright 2026 Christian Gonzales Komiya
 
 A demo that applies the Vegapunk pattern, a **Multi-Agent Architecture Pattern (and Conceptual Framework)**, to validating a startup idea: six biased specialists share one memory and a human decides.
 
-**Status:** Tested end to end with flavor 01 (Claude Code) in full mode; see [What to expect](#what-to-expect). Flavor 02 (LangGraph) runs it through [run_flavor_02.py](run_flavor_02.py), with no measured results yet; see [Run with flavor 02](#run-with-flavor-02).
+**Status:** Tested end to end with flavor 01 (Claude Code) in full mode; see [What to expect](#what-to-expect). Flavor 02 (LangGraph) runs it through [run_flavor_02.py](run_flavor_02.py) and has one measured full run, which fails 1 of 8 criteria; see [Run with flavor 02](#run-with-flavor-02) and the flavor 02 [Measured runs](../../flavors/02-langgraph/README.md#measured-runs).
 
 ## The sample idea
 
@@ -45,7 +45,7 @@ What `run_flavor_02.py` does (Python 3.12 or newer, standard library only):
 
 1. Reads the mission file and splits its first fenced block the way the flavor 01 engine does: the goal starts at the `Outcome:` line and stops before `Constraints:`; the bullets under `Constraints:` and `Done-criteria:` become the constraints and the done-criteria; the `- Mode ...` line gives the mode, `max_iterations`, `research_rounds`, search limit and draft limit. It stops with exit code 2 if a heading is missing, a section is empty, a `{{...}}` slot is still there or a setting is missing.
 2. Refuses to start (exit code 2) if `<workspace>/startup-validator-output` exists and is not empty.
-3. Writes the goal to `<workspace>/.vegapunk/goal-<UTC date and time>.txt` and runs `vegapunk-lg run` with it. The script returns the exit code of `vegapunk-lg`.
+3. Writes the goal to `<workspace>/.vegapunk/goal-<UTC date and time>.txt` and runs `vegapunk-lg run` with it. The script returns the exit code of `vegapunk-lg`: 0 completed, 3 failed, aborted or incomplete, 130 paused (see [Run](../../flavors/02-langgraph/README.md#run)).
 
 Try it first with `--dry-run`, which prints the goal, the lists and the command and writes nothing. The folder given to `--workspace` is created by the run if it does not exist.
 
@@ -80,7 +80,7 @@ Add `--models models.toml` to use your own models, `--mission-id NAME` to name t
 
 ## What to expect
 
-This section describes runs with flavor 01. There is no measured run of flavor 02 yet, so nothing here says how it behaves.
+This section describes runs with flavor 01. Flavor 02 has one measured full run of this demo, which completed but fails 1 of 8 criteria: Atlas wrote a third file by mistake and could not delete it, and York reported the mission as not ready, so a human closed it. See [Measured runs](../../flavors/02-langgraph/README.md#measured-runs). It is one run, so it does not say how often flavor 02 behaves like this.
 
 - **Why 3 iterations:** in full mode Lilith often blocks the first revisions. In one of our three runs with 2 iterations, Shaka rejected the plan at the iteration limit because a blocking critique was still open; in a fourth run with 3 iterations the third critique was resolved and the run reached execution. Three iterations gives more headroom. An extra iteration adds critique and revision calls; its cost was not measured separately.
 - **Atlas may stop and ask for a decision:** Atlas can still stop and ask for a decision when the approved plan defers verification checks (prices, legal rules) to the founder and Atlas has no web tools.
@@ -98,7 +98,7 @@ Mission folders (`.vegapunk/`) and `./startup-validator-output/` stay local if y
 
 ## Cost
 
-The figures below are for flavor 01. No cost or token measurement for flavor 02 has been published yet.
+The figures below are for flavor 01. Flavor 02 has one measured full run of this demo (L1, in its [Measured runs](../../flavors/02-langgraph/README.md#measured-runs)): 832,734 tokens in 28 model calls, with no prompt caching; Atlas used 42% of them, mostly in rewrites. This figure is not comparable with flavor 01's: P13 used 7,055,516 tokens, but the gap comes mostly from Claude Code's base context and flavor 01's LLM engine, so it is not evidence that the pattern is cheaper. The search engine also differs (`ddgs` against WebSearch). It is one run, and no cost in money is published for it.
 
 A complete run with the flavor 01 engine used 5,699,992 tokens in a completed run (P11, v0.3.0: 1 of 3 iterations, no retries), and the engine accounted for 64.8% of its cost. An earlier one (P9, v0.2.0: 3 of 3 iterations) used 6,354,227 tokens; usage varies between runs. Costs in money depend on the price and model at the time and are not published; `tools/measure_mission.py` in flavor 01 computes them locally. The measurement method is in the [flavor 01 README](../../flavors/01-claude-code/README.md#usage-and-cost), and the runs are in its [Measured runs](../../flavors/01-claude-code/README.md#measured-runs) table.
 

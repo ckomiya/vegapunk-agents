@@ -7,6 +7,34 @@ All notable changes to this project are recorded in this file. The format follow
 
 While the version is below 1.0, the repository and the specification (`core/`) share one version number. The Punk Records schema has its own number (`schema_version`); the current one is 0.3.0.
 
+## [Unreleased]
+
+Flavor 02 is on `main` and is not released. There is no version change: the specification, `CITATION.cff` and the README citation stay at 0.4.0.
+
+### Added
+
+- **Flavor 02 (LangGraph).** The package `vegapunk-langgraph` in `flavors/02-langgraph`: a LangGraph graph with one node per satellite and one for Stella, on the shared `punk_core`. Each satellite can use its own model (Anthropic or DeepSeek). Pythagoras searches through `ddgs` with a per-round budget that fails closed; Atlas writes files and York only reads them. The `runtime/` folder is generated and checked with `generate_runtime.py --check`.
+- **CLI `vegapunk-lg`** with `run`, `resume` and `status`. Exit codes of `run` and `resume`: 0 completed; 3 failed, aborted or incomplete; 1 error during the run; 2 bad usage or setup; 130 paused. `status` always returns 0.
+- **Demo runner.** `examples/startup-validator/run_flavor_02.py` runs the Startup Validator with flavor 02 and returns the exit code of the CLI.
+- **Workflows** `validate-flavor-02` and `validate-examples`.
+
+### Verification
+
+What was checked, and what it does not show:
+
+- **Unit tests:** 151 tests of flavor 02 and 25 of the demo runner. They need no network and no model.
+- **Short Standard missions with real models** (2026-12-04, one run each): on DeepSeek the mission completed (44,480 tokens); on Claude Haiku 5.5 it completed (75,421 tokens) and the search budget denied a third search, the first denial seen in a real run.
+- **Startup Validator, trimmed** (2026-12-05, criteria and a repeat rule fixed before running): the first run was rejected by Shaka at the iteration limit, a legitimate rejection treated as inconclusive; the second completed and passed all 9 criteria (257,246 tokens).
+- **Startup Validator, unchanged** (2026-12-07, L1, one run): measured against the same 8 criteria as P13, fixed before running, with two independent measuring scripts that agree: it fails 1 of 8. Atlas wrote a third file, a note it created by mistake and could not delete. York flagged three real defects and the mission was closed by a human decision. It used 832,734 tokens in 28 model calls. Details are in the flavor 02 README, section "Measured runs".
+
+Limits:
+
+- Each configuration was run once or twice, so the results show that the chain works, not how often, and not the quality of the content.
+- The 832,734 tokens of L1 are not comparable with the 7,055,516 of P13: the gap comes mostly from Claude Code's base context and flavor 01's LLM engine, so it is not evidence that the pattern is cheaper. The search engine also differs (`ddgs` against WebSearch).
+- The two measuring scripts of L1 are not in the repository.
+- Atlas cannot delete a file it wrote by mistake, and the `ops_not_ready` pause cannot send work back to Atlas yet.
+- There is no comparison with a single agent for flavor 02.
+
 ## [0.4.0] - 2026-12-04
 
 Specification 0.4.0; the schema stays at 0.3.0, so missions created with 0.3.0 and 0.3.1 remain readable.
