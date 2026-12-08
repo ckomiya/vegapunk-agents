@@ -89,10 +89,11 @@ class Base(unittest.TestCase):
         return proc.returncode, out
 
     def init(self, mode, *extra):
+        if "--max-rework-cycles" not in extra:  # the old tests run without rework unless a test passes its own cap
+            extra = (*extra, "--max-rework-cycles", "0")
         code, out = self.run_cli("init", "--goal", "Test goal", "--constraint", "Be short",
                                  "--mode", mode, "--mission-dir", str(self.dir), *extra)
         self.assertEqual(code, 0, out)
-        self.set_rework_cap(0)  # the CLI has no option for it yet: the old tests run without rework
         return out
 
     def set_rework_cap(self, cap):
@@ -4945,6 +4946,7 @@ class InitCommandTests(Base):
         ("--max-iterations", "-1", "max_iterations must be >= 0"),
         ("--search-limit", "-1", "search_limit must be >= 0"),
         ("--research-rounds", "0", "research_rounds must be >= 1"),
+        ("--max-rework-cycles", "-1", "max_rework_cycles must be an integer >= 0"),
     )
 
     def setUp(self):
@@ -5606,6 +5608,7 @@ class InitApiTests(Base):
         self.assertEqual(defaults["research_rounds"], parsed.research_rounds)
         self.assertEqual(defaults["search_limit"], parsed.search_limit)
         self.assertEqual(defaults["draft_words"], parsed.draft_words)
+        self.assertEqual(defaults["max_rework_cycles"], parsed.max_rework_cycles)
         self.assertEqual(defaults["hitl_after_verdict"], parsed.hitl_after_verdict)
         self.assertEqual(defaults["roster"], parsed.roster)
         self.assertEqual(list(defaults["constraints"] or []), list(parsed.constraint or []))

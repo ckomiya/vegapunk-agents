@@ -28,6 +28,7 @@ if str(HERE) not in sys.path:
 from punk_core.protocol import (
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_RESEARCH_ROUNDS,
+    DEFAULT_MAX_REWORK_CYCLES,
     DRAFT_WORDS,
     DECISIONS,
     MODES,
@@ -112,6 +113,7 @@ def cmd_init(args) -> dict:
         constraints=args.constraint, done_criteria=args.done_criterion, max_iterations=args.max_iterations,
         research_rounds=args.research_rounds, hitl_after_verdict=args.hitl_after_verdict,
         search_limit=args.search_limit, draft_words=args.draft_words,
+        max_rework_cycles=args.max_rework_cycles,
     )
 
 
@@ -248,6 +250,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--research-rounds", type=int, default=DEFAULT_RESEARCH_ROUNDS, metavar="N",
                    help="max entries into RESEARCH, at least 1 (default: 1)")
     p.add_argument("--hitl-after-verdict", action="store_true")
+    p.add_argument("--max-rework-cycles", type=int, default=DEFAULT_MAX_REWORK_CYCLES, metavar="N",
+                   help=f"max times Stella can send the work back to Atlas from an ops_not_ready pause, at least 0 (default: {DEFAULT_MAX_REWORK_CYCLES})")
     p.add_argument("--draft-words", type=int, default=DRAFT_WORDS, metavar="N",
                    help="approximate max words per draft (default: 250)")
     p.add_argument("--search-limit", type=int, default=DEFAULT_SEARCH_LIMIT, metavar="N",
@@ -279,8 +283,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("decide", parents=[common], help="Stella decides at a refusal or ops_not_ready pause")
     p.add_argument("--decision", required=True, choices=DECISIONS)
     src = p.add_mutually_exclusive_group()
-    src.add_argument("--note", help="reactivate: what was missing or how to proceed, recorded as given")
-    src.add_argument("--note-file", metavar="FILE", help="reactivate: file holding the note text")
+    src.add_argument("--note", help="reactivate or rework: what was missing or how to proceed, recorded as given")
+    src.add_argument("--note-file", metavar="FILE", help="reactivate or rework: file holding the note text")
     why = p.add_mutually_exclusive_group()
     why.add_argument("--reason", help="incomplete: why the mission ends here")
     why.add_argument("--reason-file", metavar="FILE",

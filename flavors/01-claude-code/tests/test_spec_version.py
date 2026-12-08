@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Christian Gonzales Komiya
-"""Specification version 0.4.0 (one value everywhere), schema version 0.3.0, and the WebFetch notes."""
+"""Specification version 0.5.0 (one value everywhere), schema version 0.3.0, and the WebFetch notes."""
 from __future__ import annotations
 
 import json
@@ -18,7 +18,7 @@ try:
 finally:
     sys.path.remove(str(HERE.parent))
 
-SPEC_VERSION = "0.4.0"
+SPEC_VERSION = "0.5.0"
 SCHEMA_VERSION = "0.3.0"
 ARCH = REPO / "core" / "architecture.md"
 FLAVOR_README = REPO / "flavors" / "01-claude-code" / "README.md"
@@ -137,7 +137,7 @@ class WebFetchNotes(unittest.TestCase):
         lines = [l for l in read(FLAVOR_README).splitlines() if l.startswith("- **Status:**")]
         self.assertEqual(len(lines), 1)
         line = lines[0]
-        self.assertIn("implements core 0.4.0 (", line)
+        self.assertIn("implements core 0.5.0 (", line)
         self.assertNotIn("none has been observed in a full real run yet", line)
         self.assertNotIn("were observed in one complete real run", line)
         self.assertEqual(line.count("with these additions in place"), 1)

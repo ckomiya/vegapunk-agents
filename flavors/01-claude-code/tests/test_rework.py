@@ -23,9 +23,9 @@ class ReworkBase(OpsBase):
     CAP = 1
 
     def init(self, mode, *extra):
-        out = super().init(mode, *extra)
-        self.set_rework_cap(self.CAP)
-        return out
+        if "--max-rework-cycles" not in extra:
+            extra = (*extra, "--max-rework-cycles", str(self.CAP))
+        return super().init(mode, *extra)
 
     def set_rework_cap(self, cap):
         path = self.dir / "punk-records.json"
@@ -295,6 +295,32 @@ class ReworkInitTests(base.Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.mission()["max_rework_cycles"], 1)
 
+    def test_the_flag_default_is_the_constant(self):
+        import punk_records
+        parsed = punk_records.build_parser().parse_args(["init", "--goal", "G", "--mode", "light"])
+        self.assertEqual(parsed.max_rework_cycles, punk_protocol.DEFAULT_MAX_REWORK_CYCLES)
+
+    def test_the_cli_flag_writes_its_value(self):
+        for cap in (0, 1, 3, 7):
+            with self.subTest(cap=cap):
+                self.dir = Path(self._tmp.name) / f"cli{cap}"
+                code, out = self.run_cli("init", "--goal", "G", "--mode", "light", "--max-rework-cycles", str(cap),
+                                         "--mission-dir", str(self.dir))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.mission()["max_rework_cycles"], cap)
+                self.assert_valid()
+
+    def test_the_cli_flag_rejects_invalid_values_and_writes_nothing(self):
+        for bad in ("-1", "x", "1.5", ""):
+            with self.subTest(bad=bad):
+                self.dir = Path(self._tmp.name) / "bad"
+                code, out = self.run_cli("init", "--goal", "G", "--mode", "light", "--max-rework-cycles", bad,
+                                         "--mission-dir", str(self.dir))
+                self.assertEqual(code, 1)
+                self.assertFalse(out["ok"])
+                self.assertFalse(self.dir.exists())
+        self.assertEqual(out["errors"], ["invalid arguments (see --help)"])
+
     def test_explicit_values(self):
         for cap in (0, 3):
             with self.subTest(cap=cap):
@@ -321,7 +347,6 @@ class ReworkRosterTests(ReworkBase):
 
     def to_pause(self, *roster):
         self.init("full", *roster)
-        self.set_rework_cap(1)
         self.append(draft("punk-04-pythagoras", "finding"))
         self.append(draft("punk-03-edison", "proposal"))
         self.append(draft("punk-02-lilith", "critique", blocking=False))

@@ -7,7 +7,7 @@ Copyright 2026 Christian Gonzales Komiya
 
 Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pattern (and Conceptual Framework)**) with Claude Code native features: six generated subagents (`punk-01-shaka` … `punk-06-york`), an engine skill (`/vegapunk`) run by the main session, and a deterministic Python layer that owns Punk Records and the mission lifecycle: the CLI adapter `punk_records.py` on top of the shared `punk_core` package (see [Structure of the runtime code](#structure-of-the-runtime-code)).
 
-- **Status:** implements core 0.4.0 (refusals, research rounds, flags, `ready_to_close` and the `incomplete` state), covered by unit tests and observed in three real full-mode runs (P10 and P11 with v0.3.0 and P12 with v0.3.1, in [Measured runs](#measured-runs)). Each is one run and guarantees nothing. The 0.4.0 additions (delivery extraction, the records-not-passed index and the apply-at-execution list, the sources list, the citation check and the search budget) are covered by unit tests. One complete real run in Full mode (all roles), with these additions in place, met all eight criteria fixed in advance: mission completed, both deliverable files written on the first attempt without intervention, a valid ops log from York after opening both, only the approval and the closing decision from the human, no satellite failing after its retry, a balanced search budget (used plus denied equals attempted) in both rounds, citation checks R1–R4 passed, and every apply-at-execution item answered. It is a single run: not every addition was exercised in it (the guard's rejection of searches was not observed, denied was 0), the effect of each addition cannot be separated, and "completed" does not mean defect-free deliverables (York flagged them as not ready and the mission was closed by a human decision). The check covers the chain, not the quality of the content. Not exercised in real runs, only in unit tests: flags and the flag gate, and an `ops_not_ready` pause ending in `incomplete`.
+- **Status:** implements core 0.5.0 (refusals, research rounds, flags, `ready_to_close` and the `incomplete` state), covered by unit tests and observed in three real full-mode runs (P10 and P11 with v0.3.0 and P12 with v0.3.1, in [Measured runs](#measured-runs)). Each is one run and guarantees nothing. The 0.4.0 additions (delivery extraction, the records-not-passed index and the apply-at-execution list, the sources list, the citation check and the search budget) are covered by unit tests. One complete real run in Full mode (all roles), with these additions in place, met all eight criteria fixed in advance: mission completed, both deliverable files written on the first attempt without intervention, a valid ops log from York after opening both, only the approval and the closing decision from the human, no satellite failing after its retry, a balanced search budget (used plus denied equals attempted) in both rounds, citation checks R1–R4 passed, and every apply-at-execution item answered. It is a single run: not every addition was exercised in it (the guard's rejection of searches was not observed, denied was 0), the effect of each addition cannot be separated, and "completed" does not mean defect-free deliverables (York flagged them as not ready and the mission was closed by a human decision). The check covers the chain, not the quality of the content. Not exercised in real runs, only in unit tests: flags and the flag gate, an `ops_not_ready` pause ending in `incomplete`, and the 0.5.0 `rework` decision (see [Rework](#rework)).
 - Missions created with v0.2.0 (`schema_version` `"0.1.0"`) are not read by this version, and there is no migration: start a new mission.
 - The pattern is model-agnostic. Only this flavor and `04-anthropic-sdk` are tied to Claude.
 
@@ -79,7 +79,7 @@ It waits for an explicit confirmation before `init`. Then:
 - **Loop:** the engine asks `punk_records.py` for the next actor, invokes that satellite, saves its drafts and repeats until the mission ends.
 - **Pauses:** the engine stops and waits for Stella (see [Pauses and decisions](#pauses-and-decisions)). Records are shown verbatim.
 - **External sources:** before approval, the engine shows the external sources behind the decision (block "External sources behind this decision"), read with `python .claude/vegapunk/punk_records.py sources --mission-dir <dir>`.
-- **Stella's notes:** on request, the engine records a note mid-mission verbatim. The next satellite reads it. Not available at a `refusal` or `ops_not_ready` pause.
+- **Stella's notes:** on request, the engine records a note mid-mission verbatim. The next satellite reads it. Not available at a `refusal` or `ops_not_ready` pause (there her note goes with `reactivate` or `rework`).
 - **Stella's flags:** on request, the engine records a `flag` on suspect records, in her words, at any point of an active mission, pauses included. The next verdict must decide it (`upheld` or `dismissed`); a flag with no later verdict appears in the final report.
 - **Timeline:** `python .claude/vegapunk/punk_records.py timeline --mission-dir <dir>` prints the mission history as chronological Markdown, one bullet per record (read-only, no LLM, writes nothing).
 - **Citation check:** `python .claude/vegapunk/punk_records.py check-citations --mission-dir <dir> --file <file>`
@@ -96,11 +96,20 @@ It waits for an explicit confirmation before `init`. Then:
 |---|---|---|---|
 | `approval` | The mission reaches `HITL_APPROVAL` | approve, abort | `approve`, `abort` |
 | `refusal` | A satellite declines its task | reactivate (with her note, once per entry into a phase), incomplete, abort | `decide --decision reactivate --note-file <file>`, `decide --decision incomplete --reason-file <file>`, `abort` |
-| `ops_not_ready` | York's `ops_log` says the mission is not ready to close | close, incomplete, abort | `decide --decision close`, `decide --decision incomplete --reason-file <file>`, `abort` |
+| `ops_not_ready` | York's `ops_log` says the mission is not ready to close | rework (optional note, only while cycles remain and Atlas is in the roster), close, incomplete, abort | `decide --decision rework [--note-file <file>]`, `decide --decision close`, `decide --decision incomplete --reason-file <file>`, `abort` |
 
 `abort` and `decide --decision incomplete` take Stella's reason as `--reason-file <file>` (UTF-8, final line break dropped; what the engine uses) or as `--reason <text>`, never both.
 
 A flag is written with `flag --refs <id> [<id> ...] --text-file <file>`. A mission ends as `completed`, `incomplete` (work was done but the goal was not fully met; only Stella decides it), `failed` or `aborted`. The engine never decides and never retries a refused task.
+
+### Rework
+
+At an `ops_not_ready` pause, Stella can choose `rework`: the mission goes back from `OPERATIONS` to `EXECUTION`, `punk-05-atlas` writes the deliverables again, and `punk-06-york` checks again. If York now says `ready_to_close: true` the mission completes without a pause; if not, the same pause comes back. She may add a note (`--note` or `--note-file`, read like the note of `reactivate`: one leading BOM and the final line break are dropped); it is recorded as her note and Atlas reads it. A file with no text records no note.
+
+- **Cap:** `rework` is offered only while the cycles used are fewer than `max_rework_cycles`. Set it with `init --max-rework-cycles N` (integer, at least 0; default 1). With 0 the pause offers only close, incomplete and abort. A mission written before 0.5.0 has no such field and counts as 0. `status` shows the cap and the cycles used.
+- **Roster:** `rework` is offered only if `punk-05-atlas` is in the roster.
+- **Who decides:** only Stella. The engine never chooses it.
+- **Implementation:** implemented and covered by unit tests. It has NOT been exercised yet with a real model.
 
 ### Mission files
 

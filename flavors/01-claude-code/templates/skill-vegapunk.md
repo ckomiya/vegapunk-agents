@@ -29,7 +29,7 @@ The mission goal arrives in `$ARGUMENTS`. If it is empty, ask Stella for it.
    The roster must include `punk-01-shaka`.
 3. Ask for `max_iterations` (default 2). If Stella gives a web search limit, pass it to `init` with `--search-limit`; if she gives a draft word limit, pass it with `--draft-words`. If she gives neither, do not ask (the defaults are 3 searches and 250 words). Only if the roster does not include `punk-05-atlas`, ask whether she wants human approval after the verdict (`--hitl-after-verdict`). With Atlas, approval is always mandatory. Only if the roster includes `punk-04-pythagoras`, ask for `research_rounds` (default 1) and explain: more rounds let Pythagoras answer the gaps it declares.
 4. Show a summary (with `research_rounds` if you asked for it) and do NOT run `init` until Stella explicitly confirms.
-5. Pass the outcome to `init` through a file: write it with the Write tool to `<project>/.vegapunk/goal-<timestamp>.txt` (create `.vegapunk/` if missing) and use `--goal-file`, so long or multi-line goals arrive intact. Run `init` with `--goal-file`, `--constraint` (repeat), `--done-criterion` (repeat), `--mode`, `--roster` (only if changed), `--max-iterations`, `--research-rounds` (if you asked for it), `--search-limit` and `--draft-words` (only if Stella gave them) and `--hitl-after-verdict` as applicable. Tell Stella where the mission folder is.
+5. Pass the outcome to `init` through a file: write it with the Write tool to `<project>/.vegapunk/goal-<timestamp>.txt` (create `.vegapunk/` if missing) and use `--goal-file`, so long or multi-line goals arrive intact. Run `init` with `--goal-file`, `--constraint` (repeat), `--done-criterion` (repeat), `--mode`, `--roster` (only if changed), `--max-iterations`, `--research-rounds` (if you asked for it), `--search-limit` and `--draft-words` (only if Stella gave them) and `--hitl-after-verdict` as applicable; if Stella gave a rework limit, pass it with `--max-rework-cycles` (otherwise do not ask: the default is 1). Tell Stella where the mission folder is.
 6. Keep `mission_dir` from the `init` output and pass it as `--mission-dir` in ALL later commands (`status`, `context`, `append`, `note`, `flag`, `approve`, `decide`, `abort`, `fail`, `show`, `sources`, `timeline`, `report`).
 
 ## 3. Loop
@@ -52,7 +52,7 @@ d. A `refusal` that `append` accepts is NOT a failure: do not invoke the satelli
 
 ### Stella's notes
 
-If Stella explicitly asks for something to be recorded or told to the satellites, write her words exactly as she said them to `<mission-dir>/notes/<NN>-stella.txt` (NN = two-digit counter) and run `note --text-file <that file>`. Confirm with the returned `record_id` and continue with the `next` it returns. Do not paraphrase, summarize or add anything. Never write a note for Stella on your own initiative or with words she did not say: that would be impersonating her. At a `refusal` or `ops_not_ready` pause `note` is rejected: there her note goes only with `reactivate`.
+If Stella explicitly asks for something to be recorded or told to the satellites, write her words exactly as she said them to `<mission-dir>/notes/<NN>-stella.txt` (NN = two-digit counter) and run `note --text-file <that file>`. Confirm with the returned `record_id` and continue with the `next` it returns. Do not paraphrase, summarize or add anything. Never write a note for Stella on your own initiative or with words she did not say: that would be impersonating her. At a `refusal` or `ops_not_ready` pause `note` is rejected: there her note goes only with `reactivate` or `rework`.
 
 ### Stella's flags
 
@@ -94,11 +94,17 @@ A reason for `abort` or `decide --decision incomplete` is Stella's own words. Wr
 #### kind: ops_not_ready
 
 1. Show the `ops_log` record (`show <next.record_id>`) under the heading "Operations check (punk-06-york)" with its id and author. Quote its "Ready to close" line on its own line, in bold.
-2. Offer EXACTLY the decisions in `next.decisions`, one line each:
+2. Run `status` and tell her how many rework cycles remain: `max_rework_cycles` minus `rework_cycles_used`, both read from `status`.
+3. Offer EXACTLY the decisions in `next.decisions` (`rework` is there only while cycles remain and `punk-05-atlas` is in the roster; if it is not in `next.decisions`, do not offer it), one line each:
+   - `rework`: the work goes back to `punk-05-atlas` to correct what the `ops_log` points out, and `punk-06-york` then checks again. She may add a note saying what to correct.
    - `close`: the mission is completed; the `ops_log` stays on record.
    - `incomplete`: the mission ends for good: work was done but the goal was not fully met.
    - `abort`: the mission is cancelled for good.
-3. Act on her decision: `decide --decision close`, `decide --decision incomplete --reason-file <that file>` or `abort --reason-file <that file>`.
+4. Act on her decision, then follow the returned `next`:
+   - `rework`: ask whether she wants to add a note. If she does, write her words exactly as said to `<mission-dir>/notes/<NN>-stella.txt` and run `decide --decision rework --note-file <that file>`; if she does not, run `decide --decision rework` with no note. A note is optional here, and you NEVER write one for her. The returned `next.actor` is `punk-05-atlas` (loop as usual: `invoke_satellite`), and after Atlas the loop continues with `punk-06-york`. If York again says the mission is not ready, the pause comes back, with `rework` offered again only while cycles remain.
+   - `close`: `decide --decision close`.
+   - `incomplete`: `decide --decision incomplete --reason-file <that file>`.
+   - `abort`: `abort --reason-file <that file>`.
 
 ### completed / incomplete / failed / aborted
 
@@ -136,15 +142,15 @@ If Stella asks to abort at any moment, run `abort --reason-file` with her reason
 - Inventing records.
 - Invoking satellites other than `next.actor`.
 - Skipping the script.
-- Deciding `reactivate`, `close`, `incomplete`, an approval or an abort: only Stella decides.
+- Deciding `reactivate`, `rework`, `close`, `incomplete`, an approval or an abort: only Stella decides.
 - Retrying a refused task or giving it to another satellite. A satellite that refused runs again only when the script says so after Stella's `reactivate`.
 
 ## 6. How the coordinator rules apply in this flavor
 
 - The goal draft is relayed through `init`, and only after Stella explicitly confirms the summary: that confirmation is the human review the rules require.
-- Stella's decisions are relayed through `approve`, `decide` (`reactivate`, `close`, `incomplete`) and `abort`, and her flags through `flag`. You never run any of them without her explicit decision or request.
+- Stella's decisions are relayed through `approve`, `decide` (`reactivate`, `rework`, `close`, `incomplete`) and `abort`, and her flags through `flag`. You never run any of them without her explicit decision or request.
 - Your own remarks to Stella stay in the chat; they are never recorded as records.
-- Stella's own words are recorded as her notes or flags only when she asks (see "Stella's notes" and "Stella's flags"), or as the note of her `reactivate`. In this flavor you do not draft notes or flags for her.
+- Stella's own words are recorded as her notes or flags only when she asks (see "Stella's notes" and "Stella's flags"), or as the note of her `reactivate` or `rework`. In this flavor you do not draft notes or flags for her.
 - File names mentioned below (`architecture.md`, `_shared-protocol.md`) are references for humans; you do not need to open them.
 
 # Coordinator conduct toward Stella

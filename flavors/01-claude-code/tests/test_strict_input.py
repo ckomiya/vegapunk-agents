@@ -347,5 +347,93 @@ class NoteFileBomTests(unittest.TestCase):
         self.assertTrue(caught.exception.args[0].startswith(f"cannot read goal from {path}: "))
 
 
+class ReworkNoteFileTests(unittest.TestCase):
+    """`decide --decision rework --note-file` reads the file like `reactivate` does."""
+
+    ROSTER = ("punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka", "punk-05-atlas", "punk-06-york")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.runs = 0
+
+    def cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = punk_records.main(list(argv))
+        return code, json.loads(out.getvalue())
+
+    def append(self, mission, *drafts):
+        path = self.tmp / "draft.json"
+        path.write_text(json.dumps(list(drafts)), encoding="utf-8")
+        code, out = self.cli("append", "--draft-file", str(path), "--mission-dir", str(mission))
+        self.assertEqual(code, 0, out)
+
+    def pause(self):
+        """A full mission stopped at the ops_not_ready pause, with one rework cycle available."""
+        self.runs += 1
+        folder = self.tmp / f"run{self.runs}"
+        mission = folder / "m"
+        code, out = self.cli("init", "--goal", "g", "--mode", "full", "--mission-id", "m1", "--roster", *self.ROSTER,
+                             "--max-rework-cycles", "1", "--mission-dir", str(mission))
+        self.assertEqual(code, 0, out)
+
+        def d(author, rtype, **extra):
+            return {"author": author, "type": rtype, "content": "x", "refs": [], **extra}
+
+        self.append(mission, d("punk-04-pythagoras", "finding", provenance="unsourced", sources=[]))
+        self.append(mission, d("punk-03-edison", "proposal"))
+        self.append(mission, d("punk-02-lilith", "critique", blocking=False))
+        self.append(mission, d("punk-01-shaka", "verdict", verdict="APPROVED"))
+        self.assertEqual(self.cli("approve", "--mission-dir", str(mission))[0], 0)
+        self.append(mission, d("punk-05-atlas", "artifact"))
+        self.append(mission, d("punk-06-york", "ops_log", ready_to_close=False))
+        return folder, mission
+
+    def files(self, mission):
+        return {p.relative_to(mission).as_posix(): STAMP.sub(r'\1"<TS>"', p.read_text(encoding="utf-8"))
+                for p in sorted(mission.rglob("*")) if p.is_file()}
+
+    def note_of(self, mission):
+        doc = json.loads((mission / "punk-records.json").read_text(encoding="utf-8"))
+        return doc["records"][-1]
+
+    def test_the_note_file_loses_one_leading_bom_and_the_final_line_break(self):
+        for data, expected in ((b"Add the page\n", "Add the page"), (b"\xef\xbb\xbfAdd the page\r\n", "Add the page"),
+                               (b"\xef\xbb\xbf\xef\xbb\xbfx", "\ufeffx")):
+            folder, mission = self.pause()
+            path = folder / "note.txt"
+            path.write_bytes(data)
+            code, out = self.cli("decide", "--decision", "rework", "--note-file", str(path), "--mission-dir", str(mission))
+            with self.subTest(data=data):
+                self.assertEqual(code, 0, out)
+                note = self.note_of(mission)
+                self.assertEqual((note["type"], note["author"], note["content"]), ("note", "stella", expected))
+
+    def test_an_empty_or_bom_only_file_is_the_same_as_no_note(self):
+        """For rework the note is optional: a file with no text records no note, whatever the BOM and line breaks."""
+        for data in (b"", b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"  \n"):
+            folder, mission = self.pause()
+            records = len(json.loads((mission / "punk-records.json").read_text(encoding="utf-8"))["records"])
+            path = folder / "note.txt"
+            path.write_bytes(data)
+            code, out = self.cli("decide", "--decision", "rework", "--note-file", str(path), "--mission-dir", str(mission))
+            with self.subTest(data=data):
+                self.assertEqual(code, 0, out)
+                doc = json.loads((mission / "punk-records.json").read_text(encoding="utf-8"))
+                self.assertEqual(len(doc["records"]), records)
+                self.assertEqual(doc["state"]["phase"], "EXECUTION")
+
+    def test_an_unreadable_file_is_refused_and_nothing_is_written(self):
+        folder, mission = self.pause()
+        before = self.files(mission)
+        code, out = self.cli("decide", "--decision", "rework", "--note-file", str(folder / "missing.txt"),
+                             "--mission-dir", str(mission))
+        self.assertEqual(code, 1)
+        self.assertTrue(out["errors"][0].startswith("cannot read note from "), out)
+        self.assertEqual(self.files(mission), before)
+
+
 if __name__ == "__main__":
     unittest.main()
