@@ -3,20 +3,23 @@
 """The command line (offline: fake models, scripted input, captured output)."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from _common import FLAVOR_DIR
+from _common import FLAVOR_DIR, RUNTIME_DIR
 from test_graph import (
-    ARTIFACT, ATLAS, CRITIQUE_OK, EDISON, FINDING, GOAL, LILITH, OPS_NOT_READY, PROPOSAL_D, PYTHAGORAS, SATELLITES,
+    ARTIFACT, ARTIFACT_2, ATLAS, CRITIQUE_OK, EDISON, FINDING, GOAL, LILITH, OPS_NOT_READY, OPS_NOT_READY_2, OPS_READY, PROPOSAL_D, PYTHAGORAS, SATELLITES,
     SHAKA, VERDICT, YORK, Base, drafts,
 )
 from vegapunk_langgraph.cli import main
 from vegapunk_langgraph.model_api import FakeModel, ModelReply, ToolCall
+from vegapunk_langgraph.satellite import _core
 
 MISSION_ID = "mission-20260101-000000"
 SEARCH = ModelReply("", (ToolCall("c1", "web_search", {"query": "naming"}),))
@@ -250,6 +253,114 @@ class Cli(Base):
         self.assertEqual(code, 1)
         self.assertIn("error:", out)
         self.assertIn(f"Resume with: vegapunk-lg resume --workspace {self.ws} --mission-dir {self.mission_dir}", out)
+
+    # -- rework (spec 0.5.0) ----------------------------------------------------------------------
+    def rework_scripts(self, *ops):
+        return self.scripts(**{ATLAS: [ARTIFACT, ARTIFACT_2, ARTIFACT_2], YORK: list(ops)})
+
+    def mission_doc(self) -> dict:
+        return json.loads((self.mission_dir / "punk-records.json").read_bytes())
+
+    def event_types(self) -> list[str]:
+        lines = (self.mission_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        return [json.loads(l)["type"] for l in lines]
+
+    def test_rework_asks_an_optional_note_and_records_it(self):
+        code, out, fn = self.run_cli(self.run_args(), ["approve", "", "rework", "Add the missing part."],
+                                     scripts=self.rework_scripts(OPS_NOT_READY, OPS_READY))
+        self.assertEqual(code, 0, out)
+        self.assertIn("valid decisions: rework, close, incomplete, abort", out)
+        self.assertIn("decision> note (optional)> ", out.split("Pause: ops_not_ready")[1])
+        notes = [r for r in self.mission_doc()["records"] if r["type"] == "note"]
+        self.assertEqual([n["content"] for n in notes], ["Add the missing part."])
+        self.assertIn("Mission completed.", out)
+        self.assertIn("rework cycles: 1/1", self.status_out())
+
+    def test_rework_with_an_empty_note_is_allowed_and_writes_no_note(self):
+        for blank in ("", "   "):
+            with self.subTest(blank=blank):
+                shutil.rmtree(self.ws / ".vegapunk", ignore_errors=True)
+                code, out, fn = self.run_cli(self.run_args(), ["approve", "", "rework", blank],
+                                             scripts=self.rework_scripts(OPS_NOT_READY, OPS_READY))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(out.count("a note is required"), 0)
+                self.assertEqual([r for r in self.mission_doc()["records"] if r["type"] == "note"], [])
+                self.assertEqual(self.event_types().count("hitl_resolved"), 2)  # approval + rework
+
+    def test_reactivate_still_requires_a_note(self):
+        scripts = self.scripts(**{EDISON: [drafts(EDISON, "refusal", "I lack the input.", reason="missing_input"), PROPOSAL_D]})
+        code, out, fn = self.run_cli(self.run_args(), ["reactivate", "", "  ", "Here is the input.", "approve", "", "close"],
+                                     scripts=scripts)
+        self.assertEqual(out.count("a note is required for this decision"), 2)
+        self.assertEqual(out.count("note (required)> "), 3)
+        self.assertNotIn("note (optional)> ", out.split("note (required)> ")[0])
+
+    def test_rework_is_not_a_valid_decision_at_an_approval_or_with_cap_0(self):
+        code, out, _ = self.run_cli(self.run_args("full", "--max-rework-cycles", "0"), ["rework"])
+        self.assertEqual(code, 130)  # at the approval, then the input ends
+        self.assertIn("'rework' is not valid; choose one of: approve, abort", out)
+        code, out, _ = self.run_cli(self.resume_args(), ["approve", "", "rework", "x"],
+                                    scripts=self.rework_scripts(OPS_NOT_READY))
+        self.assertEqual(code, 130, out)
+        self.assertIn("valid decisions: close, incomplete, abort", out)
+        self.assertIn("'rework' is not valid; choose one of: close, incomplete, abort", out)
+        self.assertNotIn("note (optional)> ", out.split("Pause: ops_not_ready")[1])
+        self.assertEqual(self.event_types().count("hitl_resolved"), 1)  # only the approval: the request wrote nothing
+        self.assertEqual(self.mission_doc()["mission"]["max_rework_cycles"], 0)
+
+    def test_max_rework_cycles_flag_value_is_written_and_default_is_the_core_default(self):
+        self.run_cli(self.run_args("light", "--max-rework-cycles", "3"), [])
+        self.assertEqual(self.mission_doc()["mission"]["max_rework_cycles"], 3)
+        shutil.rmtree(self.ws / ".vegapunk")
+        self.run_cli(self.run_args("light"), [])
+        self.assertEqual(self.mission_doc()["mission"]["max_rework_cycles"], _core(RUNTIME_DIR).protocol.DEFAULT_MAX_REWORK_CYCLES)
+
+    def test_max_rework_cycles_flag_sets_the_cap_the_pause_enforces(self):
+        scripts = self.rework_scripts(OPS_NOT_READY, OPS_NOT_READY_2, OPS_NOT_READY_2)
+        code, out, _ = self.run_cli(self.run_args("full", "--max-rework-cycles", "2"),
+                                    ["approve", "", "rework", "", "rework", "", "close"], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("valid decisions: rework, close, incomplete, abort"), 2)
+        self.assertEqual(out.count("valid decisions: close, incomplete, abort"), 1)
+        self.assertIn("rework cycles: 2/2", self.status_out())
+
+    def test_default_cap_allows_one_rework_through_the_runner(self):
+        scripts = self.rework_scripts(OPS_NOT_READY, OPS_NOT_READY_2)
+        code, out, _ = self.run_cli(self.run_args(), ["approve", "", "rework", "", "rework", "close"], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("valid decisions: rework, close, incomplete, abort"), 1)
+        self.assertIn("'rework' is not valid; choose one of: close, incomplete, abort", out)
+        self.assertEqual(self.event_types().count("hitl_resolved"), 3)  # approve, rework, close
+
+    def test_invalid_max_rework_cycles_is_a_usage_error_and_writes_nothing(self):
+        for bad in ("-1", "x", "1.5"):
+            with self.subTest(bad=bad):
+                with contextlib.redirect_stderr(io.StringIO()):  # argparse prints its usage error there
+                    code, out, _ = self.run_cli(self.run_args("full", "--max-rework-cycles", bad))
+                self.assertEqual(code, 2, out)
+                self.assertFalse((self.ws / ".vegapunk").exists())
+                self.assertEqual(self.built, [])
+
+    def status_out(self) -> str:
+        code, out, _ = self.run_cli(["status", "--mission-dir", str(self.mission_dir)])
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_status_shows_rework_cycles_used_and_cap(self):
+        self.run_cli(self.run_args(), [])
+        self.assertIn("rework cycles: 0/1", self.status_out().splitlines())
+        shutil.rmtree(self.ws / ".vegapunk")
+        self.run_cli(self.run_args("full", "--max-rework-cycles", "0"), [])
+        self.assertIn("rework cycles: 0/0", self.status_out().splitlines())
+
+    def test_help_lists_max_rework_cycles_with_the_default(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["run", "--help"])
+        self.assertEqual(code, 0)
+        text = " ".join(out.getvalue().split())
+        self.assertIn("--max-rework-cycles N", text)
+        self.assertIn(f"(default: {_core(RUNTIME_DIR).protocol.DEFAULT_MAX_REWORK_CYCLES})", text)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from test_graph import (
 from test_parity import normalize
 from vegapunk_langgraph.model_api import FakeModel, ModelReply, ToolCall
 from vegapunk_langgraph.runner import MissionRunner, create_mission, default_runtime_dir, usage_summary
+from vegapunk_langgraph.satellite import _core
 
 MISSION_ID = "mission-20260101-000000"
 
@@ -118,6 +119,14 @@ class CreateMission(Base):
         theirs = theirs_root / ".vegapunk" / "missions" / MISSION_ID
         for name in ("punk-records.json", "engine.json"):
             self.assertEqual(normalize(read(mine, name)), normalize(read(theirs, name)), name)
+
+    def test_max_rework_cycles_default_comes_from_the_core_and_is_passed_on(self):
+        core = _core(RUNTIME_DIR)
+        d = create_mission(self.tmp / "a", goal=GOAL, mode="full", mission_id=MISSION_ID)
+        self.assertEqual(read(d, "punk-records.json")["mission"]["max_rework_cycles"], core.protocol.DEFAULT_MAX_REWORK_CYCLES)
+        for value in (0, 3):
+            d = create_mission(self.tmp / f"b{value}", goal=GOAL, mode="full", mission_id=MISSION_ID, max_rework_cycles=value)
+            self.assertEqual(read(d, "punk-records.json")["mission"]["max_rework_cycles"], value)
 
     def test_generated_id_format(self):
         d = create_mission(self.tmp / "m", goal=GOAL, mode="light")

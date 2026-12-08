@@ -24,7 +24,7 @@ from vegapunk_langgraph.satellite import _core
 
 MODES = ("light", "standard", "full")
 NEEDS_NOTE = {"reactivate"}
-OPTIONAL_NOTE = {"approve"}
+OPTIONAL_NOTE = {"approve", "rework"}
 NEEDS_REASON = {"incomplete", "abort"}
 
 
@@ -34,6 +34,10 @@ class _Paused(Exception):
 
 class _SetupError(Exception):
     """Bad usage or setup: exit code 2."""
+
+
+def _default_rework_cycles() -> int:
+    return _core(default_runtime_dir()).protocol.DEFAULT_MAX_REWORK_CYCLES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--search-limit", type=int, default=DEFAULT_SEARCH_LIMIT, metavar="N",
                    help=f"max web searches per research round, shared by all Pythagoras calls of that round "
                         f"(default: {DEFAULT_SEARCH_LIMIT})")
+    p.add_argument("--max-rework-cycles", type=int, default=None, metavar="N",
+                   help="max times stella may send the work back from OPERATIONS to Atlas, at least 0 "
+                        f"(default: {_default_rework_cycles()})")
     p.add_argument("--mission-id", help="mission id (default: mission-<UTC date>-<time>)")
 
     p = sub.add_parser("resume", parents=[models], help="continue a mission from its folder")
@@ -222,6 +229,9 @@ def _cmd_run(args, input_fn, output, model_factory, search_fn) -> int:
         except (OSError, ValueError) as exc:
             raise _SetupError(f"cannot load models: {exc}") from None
     core = _core(runtime_dir)
+    max_rework = args.max_rework_cycles
+    if max_rework is not None and max_rework < 0:  # before creating anything
+        raise _SetupError("--max-rework-cycles must be an integer >= 0")
     try:
         mission_dir = create_mission(
             Path(args.workspace) / ".vegapunk" / "missions", goal=goal, mode=args.mode,
@@ -229,6 +239,7 @@ def _cmd_run(args, input_fn, output, model_factory, search_fn) -> int:
             search_limit=args.search_limit, draft_words=args.draft_words,
             hitl_after_verdict=args.hitl_after_verdict, roster=args.roster, constraints=args.constraint,
             done_criteria=args.done_criterion, mission_id=args.mission_id, runtime_dir=runtime_dir,
+            max_rework_cycles=max_rework,
         )
     except core.protocol.EngineError as exc:
         raise _SetupError("; ".join(exc.errors)) from None
@@ -257,6 +268,7 @@ def _cmd_status(args, output) -> int:
     _say(output, f"mission: {status['mission_id']}")
     _say(output, f"phase: {status['phase']} (iteration {status['iteration']}/{status['max_iterations']})")
     _say(output, f"status: {status['status']}")
+    _say(output, f"rework cycles: {status['rework_cycles_used']}/{status['max_rework_cycles']}")
     detail = nxt.get("kind") or nxt.get("actor") or ""
     _say(output, f"next: {nxt['action']}" + (f" ({detail})" if detail else ""))
     _print_usage(output, mission_dir)

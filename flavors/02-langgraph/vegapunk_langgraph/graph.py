@@ -11,6 +11,10 @@ A satellite whose two attempts were both rejected does not raise: the node recor
 who may ``retry`` (the same satellite runs again, as the disk says) or ``abort``. As in flavor 01
 this pause writes no event and no record: it lives only in the graph state, so if the process dies
 the satellite is invoked again on resume.
+
+The ``rework`` decision at an ``ops_not_ready`` pause needs no special code here: ``decide`` moves the
+mission OPERATIONS -> EXECUTION, ``route`` reads ``next`` from disk (Atlas), then York checks again and
+``route`` lands on the pause again (with ``rework`` only while cycles remain) or on the end.
 """
 from __future__ import annotations
 
@@ -144,7 +148,7 @@ def build_graph(
                 core.actions.approve(directory, runtime_dir=runtime_dir, note=note)
             elif decision == "abort":
                 core.actions.abort_mission(directory, runtime_dir=runtime_dir, reason=reason or "", reject_blank=True)
-            else:  # reactivate | incomplete | close
+            else:  # reactivate | rework | incomplete | close
                 core.actions.decide(directory, runtime_dir=runtime_dir, decision=decision, note=note, reason=reason)
         except core.protocol.EngineError as exc:
             return {"stella_error": "; ".join(exc.errors)}

@@ -82,17 +82,21 @@ def create_mission(
     done_criteria: Sequence[str] | None = None,
     mission_id: str | None = None,
     runtime_dir: Path | str | None = None,
+    max_rework_cycles: int | None = None,
 ) -> Path:
     """Create a mission in ``missions_root/<mission_id>`` and return its directory."""
     runtime_dir = Path(runtime_dir) if runtime_dir is not None else default_runtime_dir()
     mission_id = mission_id or datetime.now(timezone.utc).strftime("mission-%Y%m%d-%H%M%S")
+    core = _core(runtime_dir)
+    if max_rework_cycles is None:  # the default lives in the core, not here
+        max_rework_cycles = core.protocol.DEFAULT_MAX_REWORK_CYCLES
     directory = Path(missions_root) / mission_id
     directory.mkdir(parents=True, exist_ok=True)
-    _core(runtime_dir).actions.init_mission(
+    core.actions.init_mission(
         directory, runtime_dir=runtime_dir, mission_id=mission_id, goal=goal, mode=mode, roster=roster,
         constraints=constraints, done_criteria=done_criteria, max_iterations=max_iterations,
         research_rounds=research_rounds, hitl_after_verdict=hitl_after_verdict,
-        search_limit=search_limit, draft_words=draft_words,
+        search_limit=search_limit, draft_words=draft_words, max_rework_cycles=max_rework_cycles,
     )
     return directory
 
