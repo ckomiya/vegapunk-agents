@@ -47,13 +47,14 @@ PHASE_PRODUCES = {
 }
 # What stella may be asked to decide on (the kind of a hitl_requested event) and what `decide` takes.
 PAUSE_KINDS = ("approval", "refusal", "ops_not_ready")
-DECISIONS = ("reactivate", "incomplete", "close")
+DECISIONS = ("reactivate", "incomplete", "close", "rework")
 TERMINAL = {"COMPLETED", "INCOMPLETE", "FAILED", "ABORTED"}
 # State status of the terminal phases reached through Mission.terminate().
 TERMINATED_STATUS = {"INCOMPLETE": "incomplete", "FAILED": "failed", "ABORTED": "aborted"}
 TERMINAL_EVENTS = ("mission_completed", "mission_incomplete", "mission_failed", "mission_aborted")
 DEFAULT_SEARCH_LIMIT = 3
 DEFAULT_RESEARCH_ROUNDS = 1
+DEFAULT_MAX_REWORK_CYCLES = 1
 DRAFT_WORDS = 250
 # Optional record fields a draft may set; the schema decides which record type takes which.
 RECORD_EXTRAS = (

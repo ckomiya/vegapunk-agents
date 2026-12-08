@@ -123,7 +123,7 @@
           "actor": { "const": "stella" },
           "payload": {
             "required": ["decision"],
-            "properties": { "decision": { "enum": ["approved", "aborted", "reactivate", "incomplete", "close"] } }
+            "properties": { "decision": { "enum": ["approved", "aborted", "reactivate", "incomplete", "close", "rework"] } }
           }
         }
       }

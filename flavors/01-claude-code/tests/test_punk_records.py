@@ -92,7 +92,14 @@ class Base(unittest.TestCase):
         code, out = self.run_cli("init", "--goal", "Test goal", "--constraint", "Be short",
                                  "--mode", mode, "--mission-dir", str(self.dir), *extra)
         self.assertEqual(code, 0, out)
+        self.set_rework_cap(0)  # the CLI has no option for it yet: the old tests run without rework
         return out
+
+    def set_rework_cap(self, cap):
+        path = self.dir / "punk-records.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["mission"]["max_rework_cycles"] = cap
+        path.write_bytes((json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
     def append(self, *drafts):
         code, out = self.run_cli("append", "--draft-file", "-", stdin=json.dumps(list(drafts)))
@@ -354,6 +361,8 @@ class LifecycleTests(Base):
             "phase": "HITL_APPROVAL",
             "iteration": 1,
             "max_iterations": 2,
+            "max_rework_cycles": 0,
+            "rework_cycles_used": 0,
             "status": "active",
             "roster": ["punk-04-pythagoras", "punk-03-edison", "punk-02-lilith", "punk-01-shaka"],
             "next": {"phase": "HITL_APPROVAL", "actor": "stella", "action": "await_hitl",
@@ -368,7 +377,8 @@ class LifecycleTests(Base):
                 row(7, "punk-01-shaka", "verdict", "VERDICT", 1, verdict="APPROVED"),
             ],
         })
-        self.assertEqual(list(out), ["ok", "mission_id", "phase", "iteration", "max_iterations", "status",
+        self.assertEqual(list(out), ["ok", "mission_id", "phase", "iteration", "max_iterations",
+                                     "max_rework_cycles", "rework_cycles_used", "status",
                                      "roster", "next", "records"])
 
     def test_approve_response_key_order(self):
@@ -2275,7 +2285,7 @@ class RefusalPauseTests(RefusalBase):
         for extra in ((), ("--reason", " ")):
             self.assert_cli_rejects(("decide", "--decision", "incomplete", *extra), message)
         self.assert_cli_rejects(("decide", "--decision", "incomplete", "--reason", "r", "--note", "n"),
-                                "note is only valid with decision reactivate")
+                                "note is only valid with decision reactivate or rework")
 
     def test_incomplete_is_terminal(self):
         start = len(self.events())
@@ -2503,7 +2513,7 @@ class OpsNotReadyTests(OpsBase):
         path.write_bytes(b"A note.\n")
         for extra in (("--note", "n"), ("--note", ""), ("--note-file", str(path))):
             self.assert_cli_rejects(("decide", "--decision", "close", *extra),
-                                    "note is only valid with decision reactivate")
+                                    "note is only valid with decision reactivate or rework")
         for reason in ("r", ""):
             self.assert_cli_rejects(("decide", "--decision", "close", "--reason", reason),
                                     "reason is only valid with decision incomplete")
@@ -2536,7 +2546,7 @@ class OpsNotReadyTests(OpsBase):
             self.assert_cli_rejects(("decide", "--decision", "incomplete", *extra),
                                     "incomplete requires a non-empty reason")
         self.assert_cli_rejects(("decide", "--decision", "incomplete", "--reason", "r", "--note", "n"),
-                                "note is only valid with decision reactivate")
+                                "note is only valid with decision reactivate or rework")
 
     def test_incomplete_is_terminal_and_the_report_keeps_the_ops_log(self):
         self.not_ready()
@@ -3738,7 +3748,7 @@ class DecideTests(OpsBase):
     """decide: which error wins, how note and reason are taken, and what each decision answers and writes."""
 
     NOT_PAUSED = "decide is only valid while a refusal or ops_not_ready pause is pending"
-    NOTE_ONLY = "note is only valid with decision reactivate"
+    NOTE_ONLY = "note is only valid with decision reactivate or rework"
     REASON_ONLY = "reason is only valid with decision incomplete"
     REASON_FILE_ONLY = "reason read from file is only valid with decision incomplete"
     EMPTY_NOTE = "reactivate requires a non-empty note"
@@ -4995,7 +5005,8 @@ class InitCommandTests(Base):
         record = {"id": "r-001", "author": "stella", "type": "goal", "phase": "DEFINED", "iteration": 0,
                   "content": content, "refs": [], "created_at": ts}
         mission = {"id": mission_id, "goal": goal, "mode": mode, "roster": roster, "constraints": list(constraints),
-                   "max_iterations": max_iterations, "research_rounds": research_rounds, "created_at": ts}
+                   "max_iterations": max_iterations, "research_rounds": research_rounds,
+                   "max_rework_cycles": 1, "created_at": ts}
         state = {"phase": phase, "iteration": 0, "research_round": 1 if phase == "RESEARCH" else 0,
                  "status": "active", "updated_at": ts}
         changed = {"from": "DEFINED", "to": phase, **({"research_round": 1} if phase == "RESEARCH" else {})}
@@ -5813,7 +5824,7 @@ class InitModeGuardTests(CoreGuardBase):
 
 
 class DecideDecisionGuardTests(CoreGuardBase):
-    DECISIONS = "reactivate, incomplete, close"
+    DECISIONS = "reactivate, incomplete, close, rework"
     PAUSED = ("refusal pause", "reactivation used", "ops_not_ready pause")
 
     def unknown(self, decision):
@@ -6196,13 +6207,13 @@ class ChoiceSourceTests(unittest.TestCase):
 
     def test_values_and_order(self):
         self.assertEqual(punk_protocol.MODES, ("light", "standard", "full"))
-        self.assertEqual(punk_protocol.DECISIONS, ("reactivate", "incomplete", "close"))
+        self.assertEqual(punk_protocol.DECISIONS, ("reactivate", "incomplete", "close", "rework"))
         self.assertEqual(punk_protocol.PAUSE_KINDS, ("approval", "refusal", "ops_not_ready"))
 
     def test_cli_choices_are_the_constants_in_the_same_order(self):
         self.assertEqual(list(self.cli_choices("init", "--mode")), ["light", "standard", "full"])
         self.assertEqual(list(self.cli_choices("init", "--mode")), list(punk_protocol.MODES))
-        self.assertEqual(list(self.cli_choices("decide", "--decision")), ["reactivate", "incomplete", "close"])
+        self.assertEqual(list(self.cli_choices("decide", "--decision")), ["reactivate", "incomplete", "close", "rework"])
         self.assertEqual(list(self.cli_choices("decide", "--decision")), list(punk_protocol.DECISIONS))
 
 
@@ -6213,7 +6224,7 @@ class NeutralMessageTests(unittest.TestCase):
     # (module, function, parameter it names, text literals of the message)
     MESSAGES = (
         ("actions.py", "abort_mission", "reason", ["abort requires a non-empty reason read from file"]),
-        ("actions.py", "decide", "note", ["note is only valid with decision reactivate"]),
+        ("actions.py", "decide", "note", ["note is only valid with decision reactivate or rework"]),
         ("actions.py", "decide", "reason", ["reason", " is only valid with decision incomplete"]),
         ("actions.py", "decide", "reason_from_file", ["reason read from file"]),
         ("actions.py", "decide", "note", ["reactivate requires a non-empty note"]),

@@ -121,6 +121,8 @@
       "revision",
       "verdict",
       "approval",
+      "artifact",
+      "ops_log",
       "flag",
       "note"
     ],

@@ -19,6 +19,7 @@ from punk_core.protocol import (
     DECISIONS,
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_RESEARCH_ROUNDS,
+    DEFAULT_MAX_REWORK_CYCLES,
     DRAFT_WORDS,
     EngineError,
 )
@@ -154,13 +155,15 @@ def decide(
     kind = pause["kind"]
     if decision not in DECISIONS:
         raise EngineError(f"unknown decision {decision!r}; valid: {', '.join(DECISIONS)}")
-    if (kind, decision) in (("refusal", "close"), ("ops_not_ready", "reactivate")):
+    if (kind, decision) in (
+        ("refusal", "close"), ("refusal", "rework"), ("ops_not_ready", "reactivate"),
+    ) or (decision == "rework" and not m.rework_available()):
         raise EngineError(
             f"{decision} is not valid at this pause (kind: {kind}); "
             f"valid: {', '.join(m.pause_decisions(kind))}"
         )
-    if decision != "reactivate" and note is not None:
-        raise EngineError("note is only valid with decision reactivate")
+    if decision not in ("reactivate", "rework") and note is not None:
+        raise EngineError("note is only valid with decision reactivate or rework")
     for option, value in (
         ("reason", None if reason_from_file else reason),
         ("reason read from file", reason if reason_from_file else None),
@@ -183,6 +186,14 @@ def decide(
         m.add_event("hitl_resolved", "stella", {"decision": "reactivate"})
         m.add_record("stella", "note", note, [pause["record_id"]], {})
         m.add_event("satellite_activated", satellite, {"phase": m.phase})
+    elif decision == "rework":
+        note = note() if callable(note) else note
+        if note is not None and not note.strip():
+            note = None  # an empty note is the same as none
+        m.add_event("hitl_resolved", "stella", {"decision": "rework"})
+        if note is not None:
+            m.add_record("stella", "note", note, [pause["record_id"]], {})
+        m.go("EXECUTION")  # the edge OPERATIONS -> EXECUTION; iteration and research_round stay as they are
     elif decision == "close":
         m.add_event("hitl_resolved", "stella", {"decision": "close"})
         m.go("COMPLETED")
@@ -298,6 +309,7 @@ def init_mission(
     hitl_after_verdict: bool = False,
     search_limit: int = DEFAULT_SEARCH_LIMIT,
     draft_words: int = DRAFT_WORDS,
+    max_rework_cycles: int = DEFAULT_MAX_REWORK_CYCLES,
 ) -> dict:
     records_schema, event_schema, roles = load_runtime_files(runtime_dir)
     errors = []
@@ -312,6 +324,8 @@ def init_mission(
         errors.append("search_limit must be >= 0")
     if research_rounds < 1:
         errors.append("research_rounds must be >= 1")
+    if isinstance(max_rework_cycles, bool) or not isinstance(max_rework_cycles, int) or max_rework_cycles < 0:
+        errors.append("max_rework_cycles must be an integer >= 0")
     if mode not in DEFAULT_ROSTERS:
         errors.append(f"unknown mode {mode!r}; valid: {', '.join(DEFAULT_ROSTERS)}")
     roster = list(roster) if roster else list(DEFAULT_ROSTERS.get(mode, ()))
@@ -339,6 +353,7 @@ def init_mission(
             "constraints": list(constraints or []),
             "max_iterations": max_iterations,
             "research_rounds": research_rounds,
+            "max_rework_cycles": max_rework_cycles,
             "created_at": ts,
         },
         "state": {"phase": "DEFINED", "iteration": 0, "research_round": 0, "status": "active", "updated_at": ts},

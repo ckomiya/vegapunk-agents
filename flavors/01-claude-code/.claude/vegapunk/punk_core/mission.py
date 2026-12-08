@@ -75,6 +75,23 @@ class Mission:
         return self.doc["mission"]["max_iterations"]
 
     @property
+    def max_rework_cycles(self) -> int:
+        """The cap on rework cycles; a mission without the field (written before 0.5.0) has none."""
+        value = self.doc["mission"].get("max_rework_cycles", 0)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return 0
+        return value
+
+    @property
+    def rework_cycles_used(self) -> int:
+        """Derived from the events: the hitl_resolved events whose decision is rework."""
+        return sum(1 for e in self.events if e["type"] == "hitl_resolved" and e["payload"]["decision"] == "rework")
+
+    def rework_available(self) -> bool:
+        return (self.rework_cycles_used < self.max_rework_cycles
+                and "punk-05-atlas" in self.roster)
+
+    @property
     def hitl_after_verdict(self) -> bool:
         return bool(self.engine.get("hitl_after_verdict", False))
 
@@ -131,7 +148,7 @@ class Mission:
         if kind == "refusal":
             return ([] if self.reactivation_used() else ["reactivate"]) + ["incomplete", "abort"]
         if kind == "ops_not_ready":
-            return ["close", "incomplete", "abort"]
+            return (["rework"] if self.rework_available() else []) + ["close", "incomplete", "abort"]
         return ["abort"]
 
     # -- mutation (in memory) -------------------------------------------

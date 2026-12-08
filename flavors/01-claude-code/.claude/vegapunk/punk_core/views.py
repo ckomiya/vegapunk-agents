@@ -33,6 +33,8 @@ def mission_status(directory: Path, *, runtime_dir: Path) -> dict:
         "phase": m.phase,
         "iteration": m.iteration,
         "max_iterations": m.max_iterations,
+        "max_rework_cycles": m.max_rework_cycles,
+        "rework_cycles_used": m.rework_cycles_used,
         "status": m.doc["state"]["status"],
         "roster": m.roster,
         "next": m.next_info(),
@@ -166,9 +168,11 @@ def write_report(directory: Path, *, runtime_dir: Path) -> dict:
         chosen.append(verdict)
     if unfinished:
         chosen += [r for r in records if r["type"] == "refusal"]
-    # The latest "not ready" ops_log if there is one, so a later "ready" one never hides it.
-    not_ready = [r for r in records if r["type"] == "ops_log" and not r["ready_to_close"]]
-    ops_log = not_ready[-1] if not_ready else m.last_record("ops_log")
+    # The latest ops_log is the current check; an earlier one (before a rework) is history. At an ops_not_ready
+    # pause it is the one that raised the pause, which may not be the last of a draft with several.
+    ops_log = m.last_record("ops_log")
+    if paused and pause["kind"] == "ops_not_ready":
+        ops_log = next((r for r in records if r["id"] == pause.get("record_id")), ops_log)
     # Flags no verdict decided: those after the last verdict (all of them if there is none).
     after = records.index(verdict) + 1 if verdict else 0
     late_flags = [r for r in records[after:] if r["type"] == "flag"]
