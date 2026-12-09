@@ -68,7 +68,7 @@ A run calls real models and spends tokens. The measured runs are in the flavor 0
 
 ### What is coming
 
-The LangGraph flavor and the Startup Validator runner are on `main` but not released yet. Next come a post-execution review cycle in the specification and both flavors (York's findings can send work back for a capped correction), then a new measured full run and a comparison with a single agent. The visualizer comes after that.
+The LangGraph flavor, the Startup Validator runner and the rework cycle (specification 0.5.0: at York's `ops_not_ready` pause, Stella can send the work back to Atlas, up to a cap) are on `main` but not released yet; releases and the citation stay at 0.4.0. Next come a new measured full run and a comparison with a single agent. The visualizer comes after that.
 
 ### Requirements and notes
 
@@ -209,8 +209,8 @@ vegapunk-agents/
 - [x] Phase 2 — Claude Code native flavor
 - [x] Phase 2.5 — Core v0.3: `refusal` records that pause the mission, finding provenance, flags that gate the verdict, research rounds, York's `ready_to_close` and an `incomplete` state.
 - [ ] Phase 3 — LangGraph flavor + Startup Validator demo (in progress)
-  - Done: the shared `punk_core` refactor, the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the demo runner (on `main`, not released), and one measured full run of flavor 02.
-  - Next: a post-execution review cycle, a new measured full run, and a comparison with a single agent.
+  - Done: the shared `punk_core` refactor, the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the demo runner (on `main`, not released), one measured full run of flavor 02, and the rework cycle in the specification (0.5.0) and both flavors (on `main`, not released; one smoke test per flavor).
+  - Next: a new measured full run, and a comparison with a single agent.
 - [ ] Phase 4 — Egghead Monitor visualizer
 - [ ] Phase 5 — CrewAI & Anthropic SDK flavors
 

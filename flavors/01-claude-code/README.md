@@ -7,7 +7,7 @@ Copyright 2026 Christian Gonzales Komiya
 
 Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pattern (and Conceptual Framework)**) with Claude Code native features: six generated subagents (`punk-01-shaka` … `punk-06-york`), an engine skill (`/vegapunk`) run by the main session, and a deterministic Python layer that owns Punk Records and the mission lifecycle: the CLI adapter `punk_records.py` on top of the shared `punk_core` package (see [Structure of the runtime code](#structure-of-the-runtime-code)).
 
-- **Status:** implements core 0.5.0 (refusals, research rounds, flags, `ready_to_close` and the `incomplete` state), covered by unit tests and observed in three real full-mode runs (P10 and P11 with v0.3.0 and P12 with v0.3.1, in [Measured runs](#measured-runs)). Each is one run and guarantees nothing. The 0.4.0 additions (delivery extraction, the records-not-passed index and the apply-at-execution list, the sources list, the citation check and the search budget) are covered by unit tests. One complete real run in Full mode (all roles), with these additions in place, met all eight criteria fixed in advance: mission completed, both deliverable files written on the first attempt without intervention, a valid ops log from York after opening both, only the approval and the closing decision from the human, no satellite failing after its retry, a balanced search budget (used plus denied equals attempted) in both rounds, citation checks R1–R4 passed, and every apply-at-execution item answered. It is a single run: not every addition was exercised in it (the guard's rejection of searches was not observed, denied was 0), the effect of each addition cannot be separated, and "completed" does not mean defect-free deliverables (York flagged them as not ready and the mission was closed by a human decision). The check covers the chain, not the quality of the content. Not exercised in real runs, only in unit tests: flags and the flag gate, an `ops_not_ready` pause ending in `incomplete`, and the 0.5.0 `rework` decision (see [Rework](#rework)).
+- **Status:** implements core 0.5.0 (refusals, research rounds, flags, `ready_to_close` and the `incomplete` state), covered by unit tests and observed in three real full-mode runs (P10 and P11 with v0.3.0 and P12 with v0.3.1, in [Measured runs](#measured-runs)). Each is one run and guarantees nothing. The 0.4.0 additions (delivery extraction, the records-not-passed index and the apply-at-execution list, the sources list, the citation check and the search budget) are covered by unit tests. One complete real run in Full mode (all roles), with these additions in place, met all eight criteria fixed in advance: mission completed, both deliverable files written on the first attempt without intervention, a valid ops log from York after opening both, only the approval and the closing decision from the human, no satellite failing after its retry, a balanced search budget (used plus denied equals attempted) in both rounds, citation checks R1–R4 passed, and every apply-at-execution item answered. It is a single run: not every addition was exercised in it (the guard's rejection of searches was not observed, denied was 0), the effect of each addition cannot be separated, and "completed" does not mean defect-free deliverables (York flagged them as not ready and the mission was closed by a human decision). The check covers the chain, not the quality of the content. The 0.5.0 `rework` decision was exercised in one smoke test with a real model, not in a full run (see [Rework smoke test](#rework-smoke-test)). Not exercised in real runs, only in unit tests: flags and the flag gate, and an `ops_not_ready` pause ending in `incomplete`.
 - Missions created with v0.2.0 (`schema_version` `"0.1.0"`) are not read by this version, and there is no migration: start a new mission.
 - The pattern is model-agnostic. Only this flavor and `04-anthropic-sdk` are tied to Claude.
 
@@ -90,6 +90,12 @@ It waits for an explicit confirmation before `init`. Then:
 - **Abort:** possible at any time.
 - **Changes:** a change request is a new mission that references the old one.
 
+### Resuming a mission
+
+The skill has no resume mode and none is planned. To continue an existing mission (for example after closing Claude Code), type `/vegapunk` by hand, then paste a sentence like this one (translated from Spanish) that asks it to continue the mission in a given folder:
+
+> Resume the EXISTING mission `<id>`, folder `.vegapunk/missions/<id>`. Do not create a new mission, do not run init and do not ask me for goal, mode or roster. Run status first with --mission-dir `.vegapunk/missions/<id>`, use that same --mission-dir in every command and follow next.action.
+
 ### Pauses and decisions
 
 | Pause (`next.kind`) | Raised when | Stella's decisions | Script command |
@@ -109,7 +115,8 @@ At an `ops_not_ready` pause, Stella can choose `rework`: the mission goes back f
 - **Cap:** `rework` is offered only while the cycles used are fewer than `max_rework_cycles`. Set it with `init --max-rework-cycles N` (integer, at least 0; default 1). With 0 the pause offers only close, incomplete and abort. A mission written before 0.5.0 has no such field and counts as 0. `status` shows the cap and the cycles used.
 - **Roster:** `rework` is offered only if `punk-05-atlas` is in the roster.
 - **Who decides:** only Stella. The engine never chooses it.
-- **Implementation:** implemented and covered by unit tests. It has NOT been exercised yet with a real model.
+- **Implementation:** covered by unit tests and exercised once with a real model, in a smoke test (see [Rework smoke test](#rework-smoke-test)). That shows the chain works, not that rework improves quality.
+- **Scope:** rework corrects execution defects, not defects of the approved plan. With the cap used up, Stella can only close, mark the mission incomplete or abort, and `completed` does not mean defect free.
 
 ### Mission files
 
@@ -211,6 +218,10 @@ Call this the **LLM-orchestrator tax**: the price of using Claude Code as the en
 
 Prices change. They are kept, with their date, in `tools/pricing.yaml`.
 
+### Rework smoke test
+
+2026-12-08, one run, real models (Claude Code 2.1.329, engine on Sonnet in auto permission mode, Claude Haiku 5.5 for Atlas and York), rework with no note. It resumed the finished P13 mission cut back to its `ops_not_ready` pause, so it is not a new full run. Eight criteria were fixed before running; it passed 8 of 8, checked by a script (not in the repository) and by manual review. One criterion was adjusted before the run: a successful `SubagentHandback` counts as a natural subagent ending. Atlas corrected the three defects York had named; York said `ready_to_close: true` while naming four minor new ones, and the mission completed with no second pause. No token total was taken. Limits: one run; a different mission from the flavor 02 smoke test, so the two York verdicts are not a like-for-like comparison; no comparison with and without rework, so nothing is claimed about quality.
+
 ### Where the cost goes
 
 In P5 the engine accounted for 85.5% of the cost. Passing each satellite's context by file (each reads its own `contexts/<NN>-<satellite>.json`) and reading records selectively coincided with a lower engine cost in P9 than in P5 (55 engine calls against 60). In our full-mode runs the engine's average context was about 100k tokens in P9 against about 165k in P5, and its output about 42.5k tokens against about 122k. In P9 the engine cost splits into three similar parts: cache writes about 31%, cache reads about 39% and output about 30%. The satellites cost about 1.6 times as much in P9 as in P5; they ran more times in P9 (14 invocations against 10) and with one more iteration. These are a few runs; they show a direction, not a fixed cost, and full-mode cost varies between runs.
@@ -290,6 +301,11 @@ A model that breaks the draft contract fails visibly: `punk_records.py` rejects 
 - Atlas (Haiku) can refuse to write the deliverables if the plan defers verification checks to the founder; the mission then pauses as a `refusal`.
 - v0.3.1 states that the JSON contract covers only the final response and that satellites use their tools before it (shared protocol, the engine's fixed invocation text and the runtime rules). See [the isolated test](#v031-the-json-only-misreading-isolated-test).
 - A satellite can still wrap its final JSON in prose or a code fence. The script accepts such a delivery when it contains exactly one JSON array of record drafts, and records the extraction in the `satellite_idle` event (`payload.delivery`); with no array, several arrays or an unparseable one it still rejects the draft and the engine retries once. Seen in 4 of 20 isolated `claude -p` attempts after the v0.3.1 fix, and in 0 of 8 interactive ones. Replayed offline over the 165 recorded deliveries of earlier runs, the rule recovers 6 of the 11 that the previous check rejected (all from `claude -p`), with no false positives.
+- Rework (see [Rework](#rework)) corrects execution defects, not defects of the approved plan; `completed` does not mean defect free. In both rework smoke tests York's second check named defects its first had not, and it was not checked whether they were already there or came from the rewrite; the two verdicts (false in flavor 02, true in flavor 01) come from different missions and are not comparable. There is one run per flavor, so no claim is made that rework improves quality.
+- `deliverable.md` lists every `artifact` record, so after a rework the earlier one is superseded but still listed. Only the latest `ops_log` is shown.
+- `check-citations` rule R2 also accepts the ids of `ops_log` records, because Atlas can read them.
+- There is no resume mode: see [Resuming a mission](#resuming-a-mission).
+- In the rework smoke test, Claude Code 2.1.329 ended subagents with `SubagentHandback`, not `end_turn` (engine on Sonnet, auto permission mode). Nothing is claimed about other versions; anyone measuring runs must account for it.
 
 ## Structure of the runtime code
 

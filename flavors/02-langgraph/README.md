@@ -9,7 +9,7 @@ Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pat
 
 ## Status
 
-In development; on `main` and not released. It runs end to end with real models and has measured runs, from short Standard missions to one full Startup Validator run; see [Measured runs](#measured-runs). The comparison with flavor 01 and with a single agent is pending.
+In development; on `main` and not released. It runs end to end with real models and has measured runs, from short Standard missions to one full Startup Validator run, plus a rework smoke test; see [Measured runs](#measured-runs). The comparison with flavor 01 and with a single agent is pending.
 
 ## What it is
 
@@ -72,7 +72,7 @@ A value is `provider:model`: the provider is what comes before the first `:`, an
 ## Tools
 
 - **`punk-04-pythagoras`**: `web_search` (through `ddgs`). The budget is per research round, shared by all of Pythagoras's calls in that round (`--search-limit`); calls beyond it are denied.
-- **`punk-05-atlas`**: reads, lists and writes files inside the workspace (never in `.vegapunk/` or the mission folder); it can overwrite only files it wrote earlier in the same mission. It also has `delete_file(path)`, which Atlas alone is offered. It deletes a single file, only if Atlas wrote it earlier in this mission (it uses the same check as overwriting). It refuses folders, missing files, files that existed before, files written by another satellite or in another mission, and paths outside the workspace. Deletions are traced in `tools/` like writes, do not count in the limit of 50 files per mission, and a path Atlas deleted may be written again.
+- **`punk-05-atlas`**: reads, lists and writes files inside the workspace (never in `.vegapunk/` or the mission folder); it can overwrite only files it wrote earlier in the same mission. `write_file` takes `/` as the separator and rejects any backslash, on all platforms: on Windows this includes absolute paths written with backslashes, so use relative paths. `read_file` reports `does not exist` for a missing file. It also has `delete_file(path)`, which Atlas alone is offered. It deletes a single file, only if Atlas wrote it earlier in this mission (it uses the same check as overwriting). It refuses folders, missing files, files that existed before, files written by another satellite or in another mission, and paths outside the workspace. Deletions are traced in `tools/` like writes, do not count in the limit of 50 files per mission, and a path Atlas deleted may be written again.
 - **`punk-06-york`**: only reads and lists files, inside the workspace.
 
 The other satellites have no tools.
@@ -80,6 +80,12 @@ The other satellites have no tools.
 ## Files of a mission
 
 `punk-records.json`, `events.jsonl`, `engine.json`, `contexts/`, `drafts/` and `search-ledger/` (the search budget), plus two folders that are not records: `tools/` (what the satellites' tools did) and `usage/` (the token usage logged per satellite call, which `status` totals). Each line of `usage/` also has `stop_reason`: why the model stopped, exactly as the provider reports it (Anthropic's `stop_reason` or the `finish_reason` of OpenAI-compatible providers), or `null` if it reports none. It is not normalized, not totaled and not shown by `status`; a value such as `max_tokens` or `length` marks a reply that was cut off. Lines written before this field existed are still read. As before, a call whose model reports no usage writes no line, so it has no `stop_reason` either. Stella's notes and reasons are kept inside the records.
+
+When a satellite's reply stops with `max_tokens` or `length`, `run` and `resume` print one line on stderr (the mission goes on):
+
+```
+warning: <satellite> (invocation <number>) stopped with stop_reason=<max_tokens|length>; its reply may be truncated
+```
 
 ## Deliberate differences from flavor 01
 
@@ -103,12 +109,15 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 | 2026-12-05 | Startup Validator, trimmed | defaults | first run: rejected by Shaka at the iteration limit (inconclusive) | 143,849 |
 | 2026-12-05 | Startup Validator, trimmed | defaults | second run: completed, passed 9 of 9 criteria | 257,246 |
 | 2026-12-07 | Startup Validator, unchanged (L1) | defaults | completed, but fails 1 of 8 criteria | 832,734 |
+| 2026-12-08 | Rework smoke test, resumed from L1 | defaults | completed with `close` after one rework; passed 8 of 8 criteria | 224,609 (the cycle only) |
 
 **Short Standard mission (2026-12-04).** The goal was "Pick a naming scheme for the files in a shared team folder.", with 1 iteration, 1 research round and a search limit of 2. It ran twice. With DeepSeek the mission completed and used 44,480 tokens. With Claude Haiku 5.5 for all satellites it completed and used 75,421 tokens, and the search budget denied a third search: the first denial seen in a real run.
 
 **Startup Validator, trimmed (2026-12-05).** The same goal as the Startup Validator demo, in full mode with `max_iterations` 2, `research_rounds` 1 and a search limit of 2. The criteria were fixed before running, and so was a repeat rule: a rejection at the iteration limit counts as inconclusive. The first run was rejected by Shaka at the iteration limit after a grounded critique by Lilith (a legitimate rejection, so it was repeated) and used 143,849 tokens. The second run completed and passed all 9 criteria: Atlas wrote exactly the two deliverables at the first attempt, York read them and set `ready_to_close` to true. It used 257,246 tokens.
 
-**Startup Validator, unchanged (L1, 2026-12-07).** The demo as it is in the repository: full mode, 3 iterations, 2 research rounds and 6 searches per round. It was measured against the same 8 criteria as flavor 01's P13 run (see [Measured runs](../01-claude-code/README.md#measured-runs) in the flavor 01 README), fixed before running, with two independent measuring scripts written before the run (they are not in the repository). Both agree: the run fails 1 of 8 criteria, and 7 pass. The mission completed; both rounds used 6 of 6 searches and none was denied; the citation check (rules R1–R4) found no violations. The failed criterion is the one about the files: Atlas wrote a third file, a note it created by mistake and, with no delete tool, could only relabel; it said so in its record. York read all the files, answered the 5 "Apply at execution" points and set `ready_to_close` to false, naming three real defects: the extra file, a threshold stated as 30 and as 40 requests, and four thresholds without a stated basis. The `ops_not_ready` pause only allows `close`, `incomplete` or `abort`, so the mission was closed; flavor 01's P13 showed the same design limit. The run used 832,734 tokens in 28 model calls, 42% of them by Atlas, mostly in rewrites, with no prompt caching.
+**Startup Validator, unchanged (L1, 2026-12-07).** The demo as it is in the repository: full mode, 3 iterations, 2 research rounds and 6 searches per round. It was measured against the same 8 criteria as flavor 01's P13 run (see [Measured runs](../01-claude-code/README.md#measured-runs) in the flavor 01 README), fixed before running, with two independent measuring scripts written before the run (they are not in the repository). Both agree: the run fails 1 of 8 criteria, and 7 pass. The mission completed; both rounds used 6 of 6 searches and none was denied; the citation check (rules R1–R4) found no violations. The failed criterion is the one about the files: Atlas wrote a third file, a note it created by mistake and, with no delete tool at that time, could only relabel; it said so in its record. York read all the files, answered the 5 "Apply at execution" points and set `ready_to_close` to false, naming three real defects: the extra file, a threshold stated as 30 and as 40 requests, and four thresholds without a stated basis. The run used 832,734 tokens in 28 model calls, 42% of them by Atlas, mostly in rewrites, with no prompt caching. At that time the `ops_not_ready` pause only allowed `close`, `incomplete` or `abort`, so the mission was closed; flavor 01's P13 showed the same design limit. Sending work back to Atlas and a delete tool were added afterwards (see the rework smoke test below).
+
+**Rework smoke test (2026-12-08).** One run with real models (Claude Haiku 5.5 for Atlas and York), rework with no note. It resumed the finished L1 mission cut back to its `ops_not_ready` pause, so it is not a new full run. Eight criteria were fixed before running; it passed 8 of 8, checked by a script (not in the repository) and by manual review. Atlas deleted its extra file with `delete_file` and rewrote `experiment-plan.md`. York still said `ready_to_close` false (3 reasons down to 2, one of them a defect it had not named before). The second pause offered `close`, `incomplete` and `abort`, and the mission closed with `close`. The cycle used 224,609 tokens (Atlas 145,666; York 78,943). The 30 vs 40 requests inconsistency stayed: it comes from the approved verdict. It ran on commit `1768c60`, so the missing-file message, the backslash rejection and the stderr warning have not been exercised with a real model.
 
 **Limits.**
 
@@ -122,7 +131,10 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 
 - `ddgs` sometimes returns "no results" for a valid query. The search retries it at once, up to 3 attempts in total, without using more budget; if all fail, the result is empty.
 - No prompt caching.
-- The rework cycle and `delete_file` are tested only with synthetic models; they have not been exercised with a real model yet. Whether Atlas uses `delete_file` as intended and whether a rework fixes what York found are still unmeasured.
+- Rework corrects execution defects, not defects of the approved plan; `completed` does not mean defect free. With the cap used up, Stella can only close, mark the mission incomplete or abort.
+- In both rework smoke tests York's second check named defects its first had not, and it was not checked whether they were already there or came from the rewrite; the two verdicts (false in flavor 02, true in flavor 01) come from different missions and are not comparable.
+- There is one rework run per flavor and no comparison with and without rework, so nothing is claimed about whether it improves quality.
+- On Windows, `write_file` rejects any path with a backslash, including absolute paths; use relative paths with `/`.
 - `delete_file` trusts the trace in `tools/`: a path Atlas wrote and deleted counts as written by Atlas for the rest of the mission.
 - Measured results are in [Measured runs](#measured-runs); the comparison with flavor 01 and with a single agent is still pending.
 

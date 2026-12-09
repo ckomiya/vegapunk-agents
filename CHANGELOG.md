@@ -9,7 +9,7 @@ While the version is below 1.0, the repository and the specification (`core/`) s
 
 ## [Unreleased]
 
-Flavor 02 is on `main` and is not released. There is no version change: the specification, `CITATION.cff` and the README citation stay at 0.4.0.
+Flavor 02 and the rework cycle are on `main` and are not released. Specification 0.5.0 is on `main`; `schema_version` stays 0.3.0, and the releases, `CITATION.cff` and the README citation stay at 0.4.0.
 
 ### Added
 
@@ -17,23 +17,36 @@ Flavor 02 is on `main` and is not released. There is no version change: the spec
 - **CLI `vegapunk-lg`** with `run`, `resume` and `status`. Exit codes of `run` and `resume`: 0 completed; 3 failed, aborted or incomplete; 1 error during the run; 2 bad usage or setup; 130 paused. `status` always returns 0.
 - **Demo runner.** `examples/startup-validator/run_flavor_02.py` runs the Startup Validator with flavor 02 and returns the exit code of the CLI.
 - **Workflows** `validate-flavor-02` and `validate-examples`.
+- **Rework cycle (specification 0.5.0, both flavors).** At the `ops_not_ready` pause, Stella can now decide `rework`: the mission goes back from `OPERATIONS` to `EXECUTION`, Atlas writes a new `artifact`, and York checks again. An optional note from Stella reaches Atlas. `mission.max_rework_cycles` caps the cycles (default 1 for new missions; absent means 0, so earlier missions behave as before). Atlas now reads `ops_log` and `artifact` records. Flavor 01: `init --max-rework-cycles N`. Flavor 02: `--max-rework-cycles N` and the decision at the `decision>` prompt. See [Rework in the specification](core/architecture.md).
+- **Flavor 02: `delete_file`** for Atlas, limited to files Atlas wrote earlier in the same mission.
+- **Flavor 02: `stop_reason`** in each line of `usage/`, and a warning on stderr when a reply stops with `max_tokens` or `length`.
+
+### Changed
+
+- Flavor 02: `read_file` reports `does not exist` for a missing file, and `write_file` rejects any backslash in a path on every platform (use `/`).
 
 ### Verification
 
 What was checked, and what it does not show:
 
-- **Unit tests:** 151 tests of flavor 02 and 25 of the demo runner. They need no network and no model.
+- **Unit tests:** 230 tests of flavor 02, 736 of flavor 01 and 25 of the demo runner. They need no network and no model.
 - **Short Standard missions with real models** (2026-12-04, one run each): on DeepSeek the mission completed (44,480 tokens); on Claude Haiku 5.5 it completed (75,421 tokens) and the search budget denied a third search, the first denial seen in a real run.
 - **Startup Validator, trimmed** (2026-12-05, criteria and a repeat rule fixed before running): the first run was rejected by Shaka at the iteration limit, a legitimate rejection treated as inconclusive; the second completed and passed all 9 criteria (257,246 tokens).
 - **Startup Validator, unchanged** (2026-12-07, L1, one run): measured against the same 8 criteria as P13, fixed before running, with two independent measuring scripts that agree: it fails 1 of 8. Atlas wrote a third file, a note it created by mistake and could not delete. York flagged three real defects and the mission was closed by a human decision. It used 832,734 tokens in 28 model calls. Details are in the flavor 02 README, section "Measured runs".
+- **Rework smoke tests** (2026-12-08, one run per flavor, real models, Claude Haiku 5.5 for Atlas and York, rework with no note): each run resumed an earlier finished mission cut back to its `ops_not_ready` pause, so it is not a new full run. Eight criteria were fixed before running; both runs passed 8 of 8, checked by a script (not in the repository) and by manual review. One criterion was adjusted before the flavor 01 run: a successful `SubagentHandback` counts as a natural subagent ending.
+  - Flavor 02, resumed from L1: Atlas deleted its extra file with `delete_file` and rewrote `experiment-plan.md`; York still said `ready_to_close: false` (3 reasons down to 2, one a defect it had not named before); the second pause offered `close`, `incomplete` and `abort`, and the mission closed with `close`. The cycle used 224,609 tokens (Atlas 145,666; York 78,943). The 30 vs 40 requests inconsistency stayed: it comes from the approved verdict.
+  - Flavor 01, resumed from P13 with Claude Code 2.1.329: Atlas corrected the three defects York had named; York said `ready_to_close: true` while naming four minor new ones; the mission completed with no second pause. No token total for this run.
+  - Both ran on commit `1768c60`, so the last three flavor 02 fixes (missing-file message, backslash rejection, stderr warning) have not been exercised with a real model.
 
 Limits:
 
 - Each configuration was run once or twice, so the results show that the chain works, not how often, and not the quality of the content.
 - The 832,734 tokens of L1 are not comparable with the 7,055,516 of P13: the gap comes mostly from Claude Code's base context and flavor 01's LLM engine, so it is not evidence that the pattern is cheaper. The search engine also differs (`ddgs` against WebSearch).
 - The two measuring scripts of L1 are not in the repository.
-- Atlas cannot delete a file it wrote by mistake, and the `ops_not_ready` pause cannot send work back to Atlas yet.
+- When L1 ran, Atlas could not delete a file it wrote by mistake and the `ops_not_ready` pause could not send work back to Atlas. Both were added afterwards (see Added).
 - There is no comparison with a single agent for flavor 02.
+- Rework limits: one run per flavor, on different missions, so York's two verdicts are not a like-for-like comparison, and there is no comparison with and without rework, so nothing is claimed about quality. Rework corrects execution defects, not defects of the approved plan; `completed` does not mean defect free.
+- In flavor 01, Claude Code 2.1.329 ended subagents with `SubagentHandback`, not `end_turn` (engine on Sonnet, auto permission mode). Nothing is claimed about other versions.
 
 ## [0.4.0] - 2026-12-04
 
