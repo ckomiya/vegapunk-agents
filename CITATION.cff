@@ -35,6 +35,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24835747
     description: "Version DOI (v0.4.0)"
+  - type: doi
+    value: 10.5281/zenodo.25020683
+    description: "Version DOI (v0.5.0)"
 version: 0.5.0
 date-released: 2026-12-09
 keywords:
