@@ -157,10 +157,19 @@ class DeleteFile(GraphBase):
         # the same spelling write_file accepts as "the same file" works for delete_file (portable)
         self.assertEqual(self.ok(self.rw, "delete_file", path="./out/../out/Mixed.txt"), "deleted out/Mixed.txt")
 
-    @unittest.skipUnless(os.sep == "\\", "a backslash is a separator only on Windows; on POSIX it is a name character")
-    def test_backslash_separator_behaves_like_write_file(self):
+    def test_write_file_rejects_a_backslash_on_every_platform(self):
+        before = sorted(p.relative_to(self.ws).as_posix() for p in self.ws.rglob("*"))
+        msg = self.err(self.rw, "write_file", path="out\\Mixed.txt", content="x")
+        self.assertIn("backslash", msg)
+        self.assertEqual(sorted(p.relative_to(self.ws).as_posix() for p in self.ws.rglob("*")), before)  # no folder, no file
+
+    def test_delete_file_has_no_backslash_rule(self):
+        # delete_file is unchanged: on Windows the backslash is a separator, on POSIX a name character; either way
+        # the answer comes from the file system, never from the write_file rejection.
         self.write("out/Mixed.txt")
-        self.assertEqual(self.ok(self.rw, "delete_file", path="out\\Mixed.txt"), "deleted out/Mixed.txt")
+        result = self.rw.run(call("delete_file", path="out\\Mixed.txt"))
+        self.assertNotIn("backslash", result.content)
+        self.assertNotIn("rejected", result.content)
 
     @unittest.skipUnless(os.path.normcase("A") == os.path.normcase("a"), "needs a case-insensitive file system")
     def test_case_insensitive_spelling_behaves_like_write_file(self):

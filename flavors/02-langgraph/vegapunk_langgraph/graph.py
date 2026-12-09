@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from vegapunk_langgraph.model_api import ChatModel, Toolbox
+from vegapunk_langgraph.model_api import ChatModel, ModelReply, Toolbox
 from vegapunk_langgraph.satellite import MAX_TOOL_ROUNDS, _core, run_satellite
 
 STELLA = "stella"
@@ -49,10 +49,11 @@ def _config(thread_id: str) -> dict:
 
 def build_graph(
     models: dict[str, ChatModel], runtime_dir: Path, checkpointer: Any,
-    toolboxes: dict[str, Toolbox] | None = None,
+    toolboxes: dict[str, Toolbox] | None = None, on_reply: Callable[[str, str, ModelReply], None] | None = None,
 ):
     """Compile the graph. ``models`` maps satellite ids to models; a missing one fails when routed to.
-    ``toolboxes`` optionally maps satellite ids to the tools that satellite may use."""
+    ``toolboxes`` optionally maps satellite ids to the tools that satellite may use. ``on_reply`` is passed to
+    ``run_satellite`` (an observer of every model call; off by default)."""
     toolboxes = dict(toolboxes or {})
     runtime_dir = Path(runtime_dir)
     satellites = _satellite_ids(runtime_dir)
@@ -90,7 +91,7 @@ def build_graph(
 
     def make_satellite(sid: str):
         def node(state: State) -> dict:
-            result = run_satellite(Path(state["mission_dir"]), models[sid], runtime_dir, toolboxes.get(sid))
+            result = run_satellite(Path(state["mission_dir"]), models[sid], runtime_dir, toolboxes.get(sid), on_reply)
             if result.get("failed"):
                 pause = {"kind": "satellite_failed", "actor": result["actor"], "errors": list(result["errors"])}
                 return {"stella_error": None, "engine_pause": pause}

@@ -153,8 +153,12 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
-def confine(path: object, workspace_root: Path, mission_dir: Path) -> Path:
-    """The one confinement check. Returns the resolved path or raises ``PathRejected`` naming path and reason."""
+def confine(path: object, workspace_root: Path, mission_dir: Path, *, forbid_backslash: bool = False) -> Path:
+    """The one confinement check. Returns the resolved path or raises ``PathRejected`` naming path and reason.
+
+    ``forbid_backslash`` (used by ``write_file``) rejects a backslash on every platform: on Windows it is a
+    separator and on POSIX a name character, so the same write would create different files.
+    """
     if not isinstance(path, str) or not path.strip():
         raise PathRejected(f"path {path!r} rejected: path must be a non-empty string")
 
@@ -163,6 +167,8 @@ def confine(path: object, workspace_root: Path, mission_dir: Path) -> Path:
 
     root = Path(workspace_root).resolve()
     candidate = Path(path)
+    if forbid_backslash and "\\" in path:
+        raise reject("a path contains a backslash; use '/' as the separator")
     for index, part in enumerate(path.replace("\\", "/").split("/")):
         if part in ("", ".", ".."):
             continue
@@ -248,6 +254,8 @@ class FileToolbox:
     def _read(self, args: dict) -> str:
         self._check_keys(args, {"path"}, {"path"})
         target = confine(args["path"], self.workspace_root, self.mission_dir)
+        if not target.exists():
+            raise ValueError(f"path {args['path']!r} does not exist")
         if not target.is_file():
             raise ValueError(f"path {args['path']!r} is not a regular file")
         size = target.stat().st_size
@@ -315,7 +323,7 @@ class FileToolbox:
 
     def _write(self, args: dict) -> str:
         self._check_keys(args, {"path", "content"}, {"path", "content"})
-        target = confine(args["path"], self.workspace_root, self.mission_dir)
+        target = confine(args["path"], self.workspace_root, self.mission_dir, forbid_backslash=True)
         content = args["content"]
         if not isinstance(content, str):
             raise ValueError("invalid arguments: content must be a string")

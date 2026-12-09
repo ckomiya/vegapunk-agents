@@ -28,6 +28,16 @@ OPTIONAL_NOTE = {"approve", "rework"}
 NEEDS_REASON = {"incomplete", "abort"}
 
 
+TRUNCATING_STOP_REASONS = ("max_tokens", "length")
+
+
+def _warn_if_truncated(actor: str, number: str, reply) -> None:
+    """Observer of every satellite model call: a warning on stderr when the reply may be cut off."""
+    if reply.stop_reason in TRUNCATING_STOP_REASONS:
+        print(f"warning: {actor} (invocation {number}) stopped with stop_reason={reply.stop_reason}; "
+              "its reply may be truncated", file=sys.stderr)
+
+
 class _Paused(Exception):
     """Ctrl+C or end of input while waiting for the human."""
 
@@ -208,7 +218,8 @@ def _execute(args, mission_dir: Path, input_fn, output, model_factory, search_fn
         _say(output, f"The mission is on disk: {mission_dir}")
         return 2
     try:
-        runner = MissionRunner(mission_dir, workspace_root=workspace, models=models, search_fn=search_fn)
+        runner = MissionRunner(mission_dir, workspace_root=workspace, models=models, search_fn=search_fn,
+                               on_reply=_warn_if_truncated)
         return _drive(runner, mission_dir, runtime_dir, input_fn, output)
     except (_Paused, KeyboardInterrupt):
         _say(output)

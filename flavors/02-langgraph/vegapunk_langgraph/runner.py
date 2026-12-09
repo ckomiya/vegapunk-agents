@@ -17,7 +17,7 @@ from typing import Callable, Sequence
 from langgraph.checkpoint.memory import InMemorySaver
 
 from vegapunk_langgraph import graph as _graph
-from vegapunk_langgraph.model_api import ChatModel, Toolbox
+from vegapunk_langgraph.model_api import ChatModel, ModelReply, Toolbox
 from vegapunk_langgraph.satellite import _core
 from vegapunk_langgraph.tools import build_toolboxes
 
@@ -47,13 +47,14 @@ class MissionRunner:
         toolboxes: dict[str, Toolbox] | None = None,
         search_fn: Callable[[str, int], list[dict]] | None = None,
         thread_id: str | None = None,
+        on_reply: Callable[[str, str, ModelReply], None] | None = None,
     ):
         self.mission_dir = Path(mission_dir)
         self.runtime_dir = Path(runtime_dir) if runtime_dir is not None else default_runtime_dir()
         self.thread_id = thread_id or self.mission_dir.name
         if toolboxes is None:
             toolboxes = build_toolboxes(Path(workspace_root), self.mission_dir, self.runtime_dir, search_fn)
-        self.graph = _graph.build_graph(models, self.runtime_dir, InMemorySaver(), toolboxes=toolboxes)
+        self.graph = _graph.build_graph(models, self.runtime_dir, InMemorySaver(), toolboxes=toolboxes, on_reply=on_reply)
 
     def start(self) -> dict:
         """Run from the mission's ``next``: ``{"interrupt": payload}`` or ``{"terminal": status}``."""

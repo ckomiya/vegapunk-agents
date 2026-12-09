@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Callable
 
 from vegapunk_langgraph.model_api import ChatModel, ModelReply, ToolCall, ToolResult, Toolbox
 from vegapunk_langgraph.prompt import (
@@ -114,7 +115,10 @@ def _trace_line(round_n: int, call: ToolCall, result: ToolResult) -> bytes:
     return (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbox: Toolbox | None = None) -> dict:
+def run_satellite(
+    mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbox: Toolbox | None = None,
+    on_reply: Callable[[str, str, ModelReply], None] | None = None,
+) -> dict:
     """Invoke ``next.actor`` once (plus one retry). Returns the ``append`` result, ``next`` untouched
     if it is not an ``invoke_satellite``, or ``{"failed": True, "actor", "errors"}``.
 
@@ -122,6 +126,9 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
     is traced in ``tools/NN-<actor>.jsonl`` and the usage of each model call that reports one in
     ``usage/NN-<actor>.jsonl`` (neither is a record or an event). The format retry continues the
     same conversation with no tools and executes none.
+
+    ``on_reply(actor, number, reply)``, if given, is called after every model call of the invocation. It only
+    observes: nothing it does changes events, records, ``usage/`` or the flow.
     """
     mission_dir, runtime_dir = Path(mission_dir), Path(runtime_dir)
     core = _core(runtime_dir)
@@ -145,6 +152,8 @@ def run_satellite(mission_dir: Path, model: ChatModel, runtime_dir: Path, toolbo
         nonlocal usage_file, calls
         index, calls = calls, calls + 1
         reply = model.complete(system, messages, tools=tools)
+        if on_reply is not None:
+            on_reply(actor, number, reply)
         if reply.usage is not None:
             if usage_file is None:
                 folder = mission_dir / "usage"

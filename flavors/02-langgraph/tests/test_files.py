@@ -76,7 +76,9 @@ class Files(Base):
             for box, name, extra in ((self.rw, "read_file", {}), (self.ro, "list_files", {}), (self.rw, "write_file", {"content": "c"})):
                 msg = self.err(box, name, path=path, **extra)
                 self.assertIn(repr(path), msg)
-                self.assertIn(reason, msg, (path, name))
+                # write_file refuses a backslash before anything else (R5e); absolute paths have one on Windows
+                expected = "backslash" if name == "write_file" and isinstance(path, str) and chr(92) in path else reason
+                self.assertIn(expected, msg, (path, name))
 
     def test_mission_dir_outside_vegapunk_is_still_excluded(self):
         mdir = self.ws / "elsewhere"
@@ -120,7 +122,7 @@ class Files(Base):
         self.assertIn("not valid UTF-8", self.err(self.ro, "read_file", path="bin.txt"))
         self.assertEqual(self.ok(self.ro, "read_file", path="crlf.txt"), "l1\r\nl2é")
         self.assertIn("not a regular file", self.err(self.ro, "read_file", path="sub"))
-        self.assertIn("not a regular file", self.err(self.ro, "read_file", path="nope.txt"))
+        self.assertIn("does not exist", self.err(self.ro, "read_file", path="nope.txt"))
 
     def test_list_exact_with_exclusions(self):
         for rel in ["b.txt", "a.txt", "sub/z.txt", "sub/deep/y.txt", ".vegapunk/secret.txt"]:
