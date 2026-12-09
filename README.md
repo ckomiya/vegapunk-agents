@@ -21,8 +21,8 @@ The framework is use-case agnostic and implementation agnostic: one specificatio
 
 ### What you can try today
 
-- **Run a mission with Claude Code (flavor 01).** This is the only released path: [`flavors/01-claude-code`](flavors/01-claude-code/README.md).
-- **Run a mission with LangGraph (flavor 02).** It is on `main` and not released yet. It runs without Claude Code and needs an Anthropic or DeepSeek API key: see [Quick start (flavor 02)](#quick-start-flavor-02).
+- **Run a mission with Claude Code (flavor 01).** Released: [`flavors/01-claude-code`](flavors/01-claude-code/README.md).
+- **Run a mission with LangGraph (flavor 02).** Released in 0.5.0. It runs without Claude Code and needs an Anthropic or DeepSeek API key: see [Quick start (flavor 02)](#quick-start-flavor-02).
 - **Check the repo without a model.** `python core/tools/validate_core.py` validates the core spec, and `python -B -m unittest discover -s flavors/01-claude-code/tests` runs the flavor's test suite (it takes several minutes). Both need no model and no network. Install the dev dependencies first: `pip install -r core/tools/requirements.txt`.
 - **Read evidence from real runs.** The measured missions (tokens, calls, outcomes) are in the [flavor README](flavors/01-claude-code/README.md#measured-runs), and the release notes of [v0.3.0](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.0) and [v0.3.1](https://github.com/ckomiya/vegapunk-agents/releases/tag/v0.3.1) describe what changed and what was observed.
 
@@ -59,7 +59,7 @@ Step 5 requires Claude Code; steps 1–4 do not.
 
 ### Quick start (flavor 02)
 
-Flavor 02 is on `main` and is not part of a release yet. It runs the pattern as a LangGraph graph, without Claude Code, and needs Python 3.12+ and an Anthropic or DeepSeek API key.
+Flavor 02 is part of the 0.5.0 release. It runs the pattern as a LangGraph graph, without Claude Code, and needs Python 3.12+ and an Anthropic or DeepSeek API key.
 
 1. Install it as the [flavor 02 README](flavors/02-langgraph/README.md#install) describes.
 2. Run a mission with the `vegapunk-lg` command ([Run](flavors/02-langgraph/README.md#run)), or run the Startup Validator demo as [Run with flavor 02](examples/startup-validator/README.md#run-with-flavor-02) explains.
@@ -68,7 +68,7 @@ A run calls real models and spends tokens. The measured runs are in the flavor 0
 
 ### What is coming
 
-The LangGraph flavor, the Startup Validator runner and the rework cycle (specification 0.5.0: at York's `ops_not_ready` pause, Stella can send the work back to Atlas, up to a cap) are on `main` but not released yet; releases and the citation stay at 0.4.0. Next come a new measured full run and a comparison with a single agent. The visualizer comes after that.
+Next is the visualizer (Phase 4).
 
 ### Requirements and notes
 
@@ -164,8 +164,8 @@ A flavor is an implementation of the `core/` spec on a specific runtime.
 
 | Flavor | Folder | Status |
 |--------|--------|--------|
-| Claude Code (native) | `flavors/01-claude-code` | ✅ Available (v0.4.0) |
-| LangGraph | `flavors/02-langgraph` | 🚧 On main, unreleased |
+| Claude Code (native) | `flavors/01-claude-code` | ✅ Available (v0.5.0) |
+| LangGraph | `flavors/02-langgraph` | ✅ Available (v0.5.0) |
 | CrewAI | `flavors/03-crewai` | 🚧 Planned |
 | Anthropic SDK | `flavors/04-anthropic-sdk` | 🚧 Planned |
 
@@ -208,10 +208,8 @@ vegapunk-agents/
 - [x] Phase 1 — Core spec & prompts
 - [x] Phase 2 — Claude Code native flavor
 - [x] Phase 2.5 — Core v0.3: `refusal` records that pause the mission, finding provenance, flags that gate the verdict, research rounds, York's `ready_to_close` and an `incomplete` state.
-- [ ] Phase 3 — LangGraph flavor + Startup Validator demo (in progress)
-  - Done: the shared `punk_core` refactor, the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the demo runner (on `main`, not released), one measured full run of flavor 02, and the rework cycle in the specification (0.5.0) and both flavors (on `main`, not released; one smoke test per flavor).
-  - Next: a new measured full run, and a comparison with a single agent.
-- [ ] Phase 4 — Egghead Monitor visualizer
+- [x] Phase 3 — LangGraph flavor + Startup Validator demo: the shared `punk_core` refactor, the block B structure fixes (specification 0.4.0), one complete real run of flavor 01 (P13), flavor 02 with its CLI and the demo runner, the rework cycle in the specification (0.5.0) and both flavors, two measured full runs of flavor 02 (L1 fails 1 of 8 criteria; L2, with a rework, passes 8 of 8) and the comparison with a single agent.
+- [ ] Phase 4 — Egghead Monitor visualizer (next)
 - [ ] Phase 5 — CrewAI & Anthropic SDK flavors
 
 ## Posts
@@ -223,7 +221,7 @@ The story behind the design decisions, with measured runs, is published as a ser
 
 ## Contributing
 
-Contributions are welcome: the core spec and flavor 01 are released, flavor 02 is on `main`, and the next work is the rest of Phase 3. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. Please read `CLAUDE.md` for the project's ground rules, especially the decoupling rule.
+Contributions are welcome: the core spec and flavors 01 and 02 are released, and the next work is Phase 4. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. Please read `CLAUDE.md` for the project's ground rules, especially the decoupling rule.
 
 ## License
 
@@ -244,13 +242,13 @@ See [CITATION.cff](CITATION.cff), or use GitHub's "Cite this repository" button.
   author  = {Gonzales Komiya, Christian},
   title   = {vegapunk-agents: A Multi-Agent Architecture Pattern (and Conceptual Framework)},
   year    = {2026},
-  version = {0.4.0},
+  version = {0.5.0},
   doi     = {10.5281/zenodo.24384581},
   url     = {https://github.com/ckomiya/vegapunk-agents}
 }
 ```
 
-APA: Gonzales Komiya, C. (2026). *vegapunk-agents: A Multi-Agent Architecture Pattern (and Conceptual Framework)* (Version 0.4.0) [Computer software]. https://doi.org/10.5281/zenodo.24384581
+APA: Gonzales Komiya, C. (2026). *vegapunk-agents: A Multi-Agent Architecture Pattern (and Conceptual Framework)* (Version 0.5.0) [Computer software]. https://doi.org/10.5281/zenodo.24384581
 
 ### Inspiration note
 

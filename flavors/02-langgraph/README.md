@@ -9,7 +9,7 @@ Implements the `core/` spec of vegapunk-agents (a **Multi-Agent Architecture Pat
 
 ## Status
 
-In development; on `main` and not released. It runs end to end with real models and has measured runs, from short Standard missions to one full Startup Validator run, plus a rework smoke test; see [Measured runs](#measured-runs). The comparison with flavor 01 and with a single agent is pending.
+Released in 0.5.0. It runs end to end with real models and has measured runs, from short Standard missions to two full Startup Validator runs (L1 and L2, the second with a rework), plus a rework smoke test and a comparison with a single agent; see [Measured runs](#measured-runs). The comparison with flavor 01 is pending.
 
 ## What it is
 

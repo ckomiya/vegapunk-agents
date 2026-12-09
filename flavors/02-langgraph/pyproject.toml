@@ -6,8 +6,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vegapunk-langgraph"
-version = "0.5.0.dev0"
-description = "LangGraph flavor of vegapunk-agents (in development)"
+version = "0.5.0"
+description = "LangGraph flavor of vegapunk-agents"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

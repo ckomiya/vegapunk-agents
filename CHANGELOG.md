@@ -9,7 +9,9 @@ While the version is below 1.0, the repository and the specification (`core/`) s
 
 ## [Unreleased]
 
-Flavor 02 and the rework cycle are on `main` and are not released. Specification 0.5.0 is on `main`; `schema_version` stays 0.3.0, and the releases, `CITATION.cff` and the README citation stay at 0.4.0.
+## [0.5.0] - 2026-12-09
+
+Specification 0.5.0; the schema stays at 0.3.0. A mission created before 0.5.0 has no max_rework_cycles and runs with no rework, so it remains readable.
 
 ### Added
 
