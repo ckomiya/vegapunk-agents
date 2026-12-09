@@ -110,6 +110,7 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 | 2026-12-05 | Startup Validator, trimmed | defaults | second run: completed, passed 9 of 9 criteria | 257,246 |
 | 2026-12-07 | Startup Validator, unchanged (L1) | defaults | completed, but fails 1 of 8 criteria | 832,734 |
 | 2026-12-08 | Rework smoke test, resumed from L1 | defaults | completed with `close` after one rework; passed 8 of 8 criteria | 224,609 (the cycle only) |
+| 2026-12-09 | Startup Validator, unchanged (L2) | defaults | completed after one rework; passes 8 of 8 criteria | 941,128 |
 
 **Short Standard mission (2026-12-04).** The goal was "Pick a naming scheme for the files in a shared team folder.", with 1 iteration, 1 research round and a search limit of 2. It ran twice. With DeepSeek the mission completed and used 44,480 tokens. With Claude Haiku 5.5 for all satellites it completed and used 75,421 tokens, and the search budget denied a third search: the first denial seen in a real run.
 
@@ -119,12 +120,25 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 
 **Rework smoke test (2026-12-08).** One run with real models (Claude Haiku 5.5 for Atlas and York), rework with no note. It resumed the finished L1 mission cut back to its `ops_not_ready` pause, so it is not a new full run. Eight criteria were fixed before running; it passed 8 of 8, checked by a script (not in the repository) and by manual review. Atlas deleted its extra file with `delete_file` and rewrote `experiment-plan.md`. York still said `ready_to_close` false (3 reasons down to 2, one of them a defect it had not named before). The second pause offered `close`, `incomplete` and `abort`, and the mission closed with `close`. The cycle used 224,609 tokens (Atlas 145,666; York 78,943). The 30 vs 40 requests inconsistency stayed: it comes from the approved verdict. It ran on commit `1768c60`, so the missing-file message, the backslash rejection and the stderr warning have not been exercised with a real model.
 
+**Startup Validator, unchanged, with rework (L2, 2026-12-09).** One run of the full demo, with the rework cycle available. The criterion was fixed before running: the same 8 points as L1, counted with rework in mind (each activation is counted separately, and "not measured" never counts as "passes"). Two independent measuring scripts agree on all 8 points: it passes 8 of 8 (L1 failed 1 of 8). There was one rework decision, with no note: York's first pass said `ready_to_close` false and the second said true. Before the rework, criterion C2 (the files) failed on the first pass, because Atlas had written an extra file; this is descriptive and outside the overall result. The run made 29 model calls and used 941,128 tokens. Atlas and York ran on Claude Haiku 5.5; Shaka, Lilith, Edison and Pythagoras on Claude Sonnet 5.5. The searches used 12 (6 + 6), none was denied, and all 16 cited URLs are backed by the searches of the run. Two replies ended with `max_tokens` (Atlas and York, the first call of an activation, at 8192 output tokens). The mission completed; it was not checked whether the truncation affected the text of any file.
+
+**Comparison with a single agent (2026-12-09).** 3 runs against 1, different models and search budget layout, quality not measured, one task. The single agent had the same goal and the same three factual criteria as the team prompt except York's, no system prompt, Claude Sonnet 5.5 through the API, 12 searches and the same tool harness. The criterion was fixed before running: S1 only the two files; S2 eight sections in order; S3 three experiments with 5 fields each; S4 costs add up to at most 500; S5 every cited URL appears in the searches of that run. Two attempts with `max_tokens` 8192 were invalid because of truncation and left no output files. After seeing that, only `max_tokens` was amended, to 16384 (declared here), and 3 runs were made. Their results:
+
+| Run | S1 | S2 | S3 | S4 | S5 | Tokens | Calls |
+|---|---|---|---|---|---|---|---|
+| Single agent, run 1 | passes | passes | passes | passes | passes | 82,577 | 7 |
+| Single agent, run 2 | passes | passes | passes | passes | passes | 142,225 | 8 |
+| Single agent, run 3 | passes | passes | passes | not measured | fails | 110,669 | 7 |
+
+In run 3, S4 was not measured because the script could not read the costs (read by hand they add up to 400, within the cap), and S5 failed because 1 of 9 cited URLs had no backing in the searches (the root of a site). The team, measured with the same scripts: S1 and S2 pass; S5 passes (16 of 16); S3 fails because the script detected no experiment (the headings are E1, E2 and E3), and S4 is not measured for the same reason. Read by hand, the team plan has 3 experiments with 5 fields each and costs that add up to 390 (490 with the reserve). The measured result is the one above; the hand reading is given separately. Descriptive only: the team's report and plan have 1176 and 1074 words; the single agent's, 1686 to 1834 and 926 to 1080.
+
 **Limits.**
 
 - L1 is one run, and each of the other configurations was run once or twice. They show that the chain works, not how often, and not the quality of the content.
+- L2 and the comparison cover one task and one run of the team. The team used about 8 times the tokens of the single agent. There is no winner and no general conclusion. That the rework passes does not show that it improves quality, and `completed` does not mean defect free.
 - The token figure of L1 is not comparable with flavor 01's P13 (7,055,516 tokens). The gap comes mostly from Claude Code's base context and flavor 01's LLM engine, so it is not evidence that the pattern is cheaper.
 - The search engine differs: flavor 02 uses `ddgs` and flavor 01 uses WebSearch.
-- There is no comparison with a single agent yet.
+- The single-agent comparison uses different models (the team's Atlas and York run on Claude Haiku 5.5) and a different layout of the search budget (6 + 6 in two rounds against 12 at once), but the same search engine (`ddgs`), so it is not like for like.
 - The two measuring scripts of L1 are not in the repository, so the measurement cannot be repeated from it.
 
 ## Known limitations
@@ -136,7 +150,7 @@ Dates are local dates in Lima. Unless a row says otherwise, the models are the d
 - There is one rework run per flavor and no comparison with and without rework, so nothing is claimed about whether it improves quality.
 - On Windows, `write_file` rejects any path with a backslash, including absolute paths; use relative paths with `/`.
 - `delete_file` trusts the trace in `tools/`: a path Atlas wrote and deleted counts as written by Atlas for the rest of the mission.
-- Measured results are in [Measured runs](#measured-runs); the comparison with flavor 01 and with a single agent is still pending.
+- Measured results are in [Measured runs](#measured-runs); the comparison with flavor 01 is still pending.
 
 ## Tests
 
