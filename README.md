@@ -74,6 +74,7 @@ Next is the visualizer (Phase 4).
 
 - Flavor 01: Python 3.10+ and `jsonschema`. Claude Code v2.1.271+ is recommended; older versions work but cost more tokens.
 - Flavor 02: Python 3.12+ and an Anthropic or DeepSeek API key.
+- Flavor 01 requires Claude Code to run a mission; flavor 02 does not, and runs with Python and an API key from a supported model provider (Anthropic or DeepSeek).
 - Flavor 01 also needs a Claude subscription (Pro or Max) or an API key.
 - A full mission with flavor 01 uses a lot of tokens: with a subscription it counts toward your plan's usage limits, and with an API key you pay per token. The measured runs range from about 1 million tokens (light mode) to about 10.8 million (full mode), where it was recorded, the engine accounted for most of it (82–98% of tokens); see [Usage and cost](flavors/01-claude-code/README.md#usage-and-cost) and [When not to use it](#when-not-to-use-it). Start with light mode.
 - You are Stella: the satellites never act on their own. Critical actions, such as approving the plan before execution, wait for your decision.
@@ -176,6 +177,7 @@ v0.3.1: the JSON output contract now covers only the satellite's final response;
 ```
 vegapunk-agents/
 ├── README.md
+├── AGENTS.md        # Instructions for coding agents
 ├── CLAUDE.md
 ├── LICENSE
 ├── .gitignore
@@ -221,7 +223,7 @@ The story behind the design decisions, with measured runs, is published as a ser
 
 ## Contributing
 
-Contributions are welcome: the core spec and flavors 01 and 02 are released, and the next work is Phase 4. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. Please read `CLAUDE.md` for the project's ground rules, especially the decoupling rule.
+Contributions are welcome: the core spec and flavors 01 and 02 are released, and the next work is Phase 4. Feel free to open issues with ideas or feedback. Contributions are accepted under the Apache License 2.0. The repo's ground rules, especially the decoupling rule, are in `AGENTS.md`, so any coding agent that reads it can follow them; `CLAUDE.md` imports it. Please read AGENTS.md before contributing.
 
 ## License
 
