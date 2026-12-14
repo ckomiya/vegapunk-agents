@@ -84,6 +84,8 @@ stream:
 
 - The file may be rewritten in full on every commit, so it is **re-read completely** and events are
   **deduplicated by `seq`**. The reader never follows a byte offset.
+- When the same `seq` appears on more than one line, the **first occurrence wins**; later ones are
+  counted as duplicates and dropped.
 - An unreadable line is **skipped and counted**, never fatal.
 - An unknown `type` is **ignored without failing**.
 - `satellite_activated` and `satellite_idle` are optional (SHOULD), so the scene never depends on
