@@ -17,7 +17,7 @@ v0.6.0**, which will share its version number with the repository.
 ### events.jsonl
 
 One event per line, defined by [`core/schemas/event.schema.json`](../core/schemas/event.schema.json)
-(the copy shipped with a mission is the runtime copy of the same schema).
+(each flavor's runtime carries a generated copy of the same schema).
 
 Required fields of every event:
 
@@ -28,7 +28,7 @@ Required fields of every event:
 | `seq` | integer, minimum 1 | Monotonically increasing per mission, starting at 1. |
 | `type` | string enum | One of the event types below. |
 | `actor` | string enum | `stella`, one of the six satellites, or `system`. |
-| `payload` | object | Type-specific; may be empty. |
+| `payload` | object | Type-specific; see the table below. |
 
 Exact event types from the schema:
 
