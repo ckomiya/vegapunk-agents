@@ -102,9 +102,15 @@ function withAnomaly(state, seq, reason) {
  *
  * `stella` is never filtered: she is not a satellite. A satellite is filtered out when the
  * mission has a roster and the roster does not include it. With no roster nothing is filtered.
+ * EXECUTION is the one phase with two possible satellites: punk-05-atlas when it is in the
+ * roster, punk-03-edison (final correction) otherwise.
  */
 function workingFor(phase, roster) {
-  const responsible = RESPONSIBLE_BY_PHASE[phase] ?? null;
+  let responsible = RESPONSIBLE_BY_PHASE[phase] ?? null;
+  // Final correction (spec 0.6.0): without punk-05-atlas in the roster, punk-03-edison executes.
+  if (phase === 'EXECUTION' && roster !== null && !roster.includes('punk-05-atlas')) {
+    responsible = 'punk-03-edison';
+  }
   if (responsible === null) return null;
   if (responsible === 'stella') return 'stella';
   if (roster !== null && !roster.includes(responsible)) return null;

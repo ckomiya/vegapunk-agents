@@ -239,6 +239,30 @@ test('working filters satellites by roster but never filters stella', () => {
   assert.equal(defined.working, 'stella');
 });
 
+test('EXECUTION is worked by atlas when in the roster, otherwise by edison', () => {
+  const rosters = {
+    light: ['punk-03-edison', 'punk-01-shaka'],
+    standard: ['punk-04-pythagoras', 'punk-03-edison', 'punk-02-lilith', 'punk-01-shaka'],
+    full: [...SATELLITE_IDS],
+  };
+  const expected = { light: 'punk-03-edison', standard: 'punk-03-edison', full: 'punk-05-atlas' };
+  for (const [mode, roster] of Object.entries(rosters)) {
+    let scene = applyEvent(initialScene(), event({ seq: 1, payload: { mode, roster } }));
+    scene = applyEvent(
+      scene,
+      event({
+        seq: 2,
+        type: 'phase_changed',
+        actor: 'system',
+        payload: { from: 'DEFINED', to: 'EXECUTION' },
+      }),
+    );
+    assert.equal(scene.phase, 'EXECUTION');
+    assert.equal(scene.working, expected[mode], `${mode} mode`);
+    assert.deepEqual(scene.anomalies, []);
+  }
+});
+
 test('satellite_activated and satellite_idle never change the scene', () => {
   const inserted = [
     ...prefix.slice(0, 7),

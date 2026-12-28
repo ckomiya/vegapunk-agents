@@ -68,6 +68,8 @@ Enumerations from the schema:
 - `mode`: `light`, `standard`, `full`.
 - `phase`: `DEFINED`, `RESEARCH`, `IDEATION`, `CRITIQUE`, `REVISION`, `VERDICT`, `HITL_APPROVAL`,
   `EXECUTION`, `OPERATIONS`, `COMPLETED`, `INCOMPLETE`, `FAILED`, `ABORTED`.
+  The satellite active in `EXECUTION` is `punk-05-atlas` when it is in the mission roster; without
+  it (final correction, specification 0.6.0) it is `punk-03-edison`.
 - `kind`: `approval`, `refusal`, `ops_not_ready`.
 - `decision`: `approved`, `aborted`, `reactivate`, `incomplete`, `close`, `rework`.
 - `recordType` (payload `record_type`): `goal`, `finding`, `proposal`, `critique`, `revision`,
