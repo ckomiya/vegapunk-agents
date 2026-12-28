@@ -9,8 +9,8 @@ Copyright 2026 Christian Gonzales Komiya
 
 The Egghead Monitor is the generic, **read-only** visualizer for vegapunk-agents. It consumes the
 framework-level artifacts a mission writes and turns them into an animated scene; it never drives a
-mission, never mutates its files and assumes nothing about a concrete use case. It is **planned for
-v0.6.0**, which will share its version number with the repository.
+mission, never mutates its files and assumes nothing about a concrete use case. It is **under
+development**, with no target version yet; it shares its version number with the repository.
 
 ## 2. Input contract
 
