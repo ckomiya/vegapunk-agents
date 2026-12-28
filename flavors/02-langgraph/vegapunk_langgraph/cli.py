@@ -163,6 +163,15 @@ def _show_pause(output: TextIO, payload: dict, mission_dir: Path, runtime_dir: P
         if kind == "approval":
             _say(output)
             _say(output, views.render_sources(mission_dir, runtime_dir=runtime_dir).rstrip("\n"))
+            warning = views.mission_status(mission_dir, runtime_dir=runtime_dir)["next"].get("warning")
+            if warning:
+                _say(output)
+                _say(output, warning)
+            if views.load_mission(mission_dir, runtime_dir)[0].final_correction_due():
+                _say(output)
+                _say(output, "Approving starts the final correction: punk-03-edison applies the points under "
+                             "\"Apply at execution\". Your approval covers the verdict, not the corrected text; "
+                             "you will see the corrected text at the end.")
     _say(output, f"valid decisions: {', '.join(payload['decisions'])}")
 
 
@@ -194,6 +203,23 @@ def _ask_decision(payload: dict, input_fn, output: TextIO) -> dict:
     return answer
 
 
+def _print_final_report(output: TextIO, mission_dir: Path, runtime_dir: Path) -> None:
+    """Write deliverable.md (and answer.md after a final correction) and show where they are."""
+    views = _core(runtime_dir).views
+    report = views.write_report(mission_dir, runtime_dir=runtime_dir)
+    _say(output, f"deliverable: {report['path']}")
+    if report.get("answer_path"):
+        _say(output)
+        _say(output, "== Final revision (after the final correction) ==")
+        _say(output, Path(report["answer_path"]).read_bytes().decode("utf-8"))
+        _say(output)
+        _say(output, f"answer: {report['answer_path']}")
+    warning = views.mission_status(mission_dir, runtime_dir=runtime_dir)["next"].get("warning")
+    if warning:
+        _say(output)
+        _say(output, warning)
+
+
 def _drive(runner: MissionRunner, mission_dir: Path, runtime_dir: Path, input_fn, output: TextIO) -> int:
     result = runner.start()
     while "interrupt" in result:
@@ -203,6 +229,7 @@ def _drive(runner: MissionRunner, mission_dir: Path, runtime_dir: Path, input_fn
         result = runner.resume(decision)
     _say(output)
     _say(output, f"Mission {result['terminal']}.")
+    _print_final_report(output, mission_dir, runtime_dir)
     _print_usage(output, mission_dir)
     return 0 if result["terminal"] == "completed" else 3  # failed, aborted and incomplete are not a success
 
@@ -282,6 +309,8 @@ def _cmd_status(args, output) -> int:
     _say(output, f"rework cycles: {status['rework_cycles_used']}/{status['max_rework_cycles']}")
     detail = nxt.get("kind") or nxt.get("actor") or ""
     _say(output, f"next: {nxt['action']}" + (f" ({detail})" if detail else ""))
+    if nxt.get("warning"):
+        _say(output, nxt["warning"])
     _print_usage(output, mission_dir)
     return 0
 

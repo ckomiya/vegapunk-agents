@@ -353,6 +353,99 @@ class Cli(Base):
         self.run_cli(self.run_args("full", "--max-rework-cycles", "0"), [])
         self.assertIn("rework cycles: 0/0", self.status_out().splitlines())
 
+    # -- final correction (spec 0.6.0), fake models only ---------------------------------------------
+    POINTS = "Approved.\n\n## Apply at execution\n- Add the date format.\n- Name the owner."
+    LOST = "Approved.\n\n**Apply at execution**\nAdd the date format and name the owner."
+    CORRECTED = "Name each item by date and topic, in the format YYYY-MM-DD-topic. The owner is named."
+
+    def fc_scripts(self, verdict_text, verdict_id, edison_after, mode="light"):
+        verdict = drafts(SHAKA, "verdict", verdict_text, verdict="APPROVED", confidence=0.9)
+        good = drafts(EDISON, "revision", self.CORRECTED, refs=(verdict_id,), confidence=0.8)
+        first = {"light": [], "standard": [FINDING]}[mode]
+        return self.scripts(**{
+            PYTHAGORAS: first, EDISON: [PROPOSAL_D, *[good if x == "good" else x for x in edison_after]],
+            SHAKA: [verdict],
+        })
+
+    def check_corrected(self, out: str) -> None:
+        self.assertIn("deliverable: " + str(self.mission_dir / "deliverable.md"), out)
+        self.assertIn("answer: " + str(self.mission_dir / "answer.md"), out)
+        self.assertIn(self.CORRECTED, out)
+        self.assertEqual((self.mission_dir / "answer.md").read_bytes(), self.CORRECTED.encode("utf-8"))
+        self.assertIn(self.CORRECTED, (self.mission_dir / "deliverable.md").read_text(encoding="utf-8"))
+
+    def test_light_final_correction_through_edison_and_report(self):
+        scripts = self.fc_scripts(self.POINTS, "r-003", ["good"])
+        code, out, _ = self.run_cli(self.run_args("light"), [], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Mission completed.", out)
+        self.check_corrected(out)
+        self.assertNotIn(ATLAS, self.built)
+        self.assertNotIn("Warning", out)
+
+    def test_standard_final_correction_through_edison_and_report(self):
+        scripts = self.fc_scripts(self.POINTS, "r-005", ["good"], mode="standard")
+        scripts[LILITH] = [CRITIQUE_OK]
+        code, out, _ = self.run_cli(self.run_args("standard"), [], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.check_corrected(out)
+
+    def test_approval_announces_the_final_correction_and_the_text_comes_at_the_end(self):
+        scripts = self.fc_scripts(self.POINTS, "r-003", ["good"])
+        code, out, _ = self.run_cli(self.run_args("light", "--hitl-after-verdict"), ["approve", ""], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        pause = out.split("== Pause: approval")[1].split("valid decisions")[0]
+        self.assertIn("Approving starts the final correction", pause)
+        self.assertIn("covers the verdict", pause)
+        self.assertIn("corrected text at the end", pause)
+        self.assertNotIn(self.CORRECTED, pause)
+        self.assertLess(out.index("valid decisions"), out.index(self.CORRECTED))
+        self.check_corrected(out)
+
+    def test_rejected_delivery_is_corrected_on_the_retry(self):
+        no_ref = drafts(EDISON, "revision", self.CORRECTED, refs=("r-001",), confidence=0.8)
+        scripts = self.fc_scripts(self.POINTS, "r-003", [no_ref, "good"])
+        code, out, _ = self.run_cli(self.run_args("light"), [], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.check_corrected(out)
+        revisions = [r for r in self.mission_doc()["records"] if r["type"] == "revision"]
+        self.assertEqual(len(revisions), 1)
+
+    def test_lost_points_warning_before_approval_in_the_report_and_in_status(self):
+        scripts = self.fc_scripts(self.LOST, "r-003", [])
+        code, out, _ = self.run_cli(self.run_args("light", "--hitl-after-verdict"), ["approve", ""], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        warning = "Warning: verdict r-003 has an \"Apply at execution\" section"
+        self.assertEqual(out.count(warning), 2)  # at the pause and at the end
+        self.assertLess(out.index(warning), out.index("valid decisions"))
+        self.assertNotIn("Approving starts the final correction", out)
+        self.assertNotIn("== Final revision", out)
+        self.assertFalse((self.mission_dir / "answer.md").exists())
+        self.assertIn("deliverable: ", out)
+        self.assertIn("## Warning", (self.mission_dir / "deliverable.md").read_text(encoding="utf-8"))
+        self.assertIn(warning, self.status_out())
+
+    def test_full_mission_with_points_has_no_final_correction(self):
+        verdict = drafts(SHAKA, "verdict", self.POINTS, verdict="APPROVED", confidence=0.9)
+        scripts = self.scripts(**{SHAKA: [verdict], YORK: [OPS_READY]})
+        code, out, _ = self.run_cli(self.run_args(), ["approve", ""], scripts=scripts)
+        self.assertEqual(code, 0, out)
+        self.assertIn("deliverable: " + str(self.mission_dir / "deliverable.md"), out)
+        self.assertNotIn("Approving starts the final correction", out)
+        self.assertNotIn("== Final revision", out)
+        self.assertNotIn("answer:", out)
+        self.assertNotIn("Warning", out)
+        self.assertFalse((self.mission_dir / "answer.md").exists())
+
+    def test_report_is_written_in_every_terminal_state(self):
+        for run in (self.run_failed, self.run_incomplete):
+            with self.subTest(run=run.__name__):
+                shutil.rmtree(self.ws / ".vegapunk", ignore_errors=True)
+                code, out, _ = run()
+                self.assertEqual(code, 3, out)
+                self.assertIn("deliverable: ", out)
+                self.assertTrue((self.mission_dir / "deliverable.md").is_file())
+
     def test_help_lists_max_rework_cycles_with_the_default(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

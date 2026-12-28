@@ -87,12 +87,19 @@ When a satellite's reply stops with `max_tokens` or `length`, `run` and `resume`
 warning: <satellite> (invocation <number>) stopped with stop_reason=<max_tokens|length>; its reply may be truncated
 ```
 
+## Final report and final correction
+
+When a mission ends, in any final state, `run` and `resume` write `deliverable.md` in the mission folder and print its path.
+
+Without Atlas (Light and Standard), nobody would apply the points that Shaka's `APPROVED` verdict lists under "Apply at execution". Since specification 0.6.0 Edison does it in a *final correction*: after the verdict (and after the approval, if there is one) it writes one `revision` with those points applied. No satellite reviews it again. If there is an approval pause, the CLI says that approving starts the correction, that the approval covers the verdict and not the corrected text, and that you will see the text at the end. At the end the CLI prints the corrected text as it is, and `answer.md` holds the same text and nothing else. If the verdict has that section but no points could be read from it, the CLI warns you (at the approval, at the end and in `status`) and the mission continues without a correction. Full missions are unchanged: Atlas applies the points.
+
+**Test coverage.** The final correction is covered only by tests with fake models. It has not been run with any real model, so no measured run backs it.
+
 ## Deliberate differences from flavor 01
 
 - The context of a satellite goes inside its message, not in a file it has to open.
 - York is read-only.
 - Atlas has no shell (no Bash).
-- There is no final report file (`deliverable.md`) yet; use `status`.
 - It does not open web pages yet: Pythagoras works from search results (title, URL and snippet).
 - The search budget fails closed.
 - `abort` requires a reason.
