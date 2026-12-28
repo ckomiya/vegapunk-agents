@@ -5,7 +5,7 @@
 
 This document is the canonical protocol of `vegapunk-agents`. Flavors implement it; they never redefine it. Normative keywords (MUST, SHOULD, MAY) are used in the RFC 2119 sense. Data formats are defined in [`schemas/`](schemas/) and explained in [`punk-records.md`](punk-records.md).
 
-Specification version: 0.5.0
+Specification version: 0.6.0
 
 ## Definition
 
@@ -75,7 +75,7 @@ The check does not decide whether every fact is cited, whether a cited page says
 | `finding` | Sourced fact, metric or structured research result | `punk-04-pythagoras` |
 | `proposal` | Initial solution or strategy | `punk-03-edison` |
 | `critique` | Flaws, risks, biases found in a proposal or revision. MUST carry `blocking: true\|false` | `punk-02-lilith` |
-| `revision` | Revised proposal addressing critiques or a verdict | `punk-03-edison` |
+| `revision` | Revised proposal addressing critiques or a verdict; also the clean deliverable of a final correction | `punk-03-edison` |
 | `verdict` | Final judgement: `APPROVED`, `NEEDS_REVISION` or `REJECTED` | `punk-01-shaka` |
 | `approval` | Human approval of a critical action | `stella` |
 | `artifact` | Produced deliverable or batch output | `punk-05-atlas` |
@@ -120,6 +120,8 @@ stateDiagram-v2
     VERDICT --> HITL_APPROVAL : APPROVED
     VERDICT --> FAILED : REJECTED
     HITL_APPROVAL --> EXECUTION : punk-05-atlas
+    HITL_APPROVAL --> EXECUTION : punk-03-edison, final correction (no punk-05-atlas)
+    VERDICT --> EXECUTION : punk-03-edison, final correction, when no approval is required
     EXECUTION --> OPERATIONS : punk-06-york
     OPERATIONS --> COMPLETED : ready_to_close, or stella closes
     OPERATIONS --> EXECUTION : stella decides rework and cycles used below max_rework_cycles
@@ -129,7 +131,7 @@ stateDiagram-v2
     ABORTED --> [*]
     note right of ABORTED : Reachable from every non-terminal state, by stella only
     note right of INCOMPLETE : Reached only by stella's decision at a pause (refusal or ops_not_ready)
-    note right of VERDICT : Phases whose satellite is not in the roster are skipped, so an APPROVED verdict continues to the next active phase (HITL_APPROVAL, EXECUTION, OPERATIONS or COMPLETED)
+    note right of VERDICT : Phases whose satellite is not in the roster are skipped, so an APPROVED verdict continues to the next active phase (HITL_APPROVAL, EXECUTION, OPERATIONS or COMPLETED); EXECUTION is also active, without punk-05-atlas, when a final correction is due
 ```
 
 | Phase | Active satellite | Produces | Leaves the phase when |
@@ -141,13 +143,13 @@ stateDiagram-v2
 | `REVISION` | `punk-03-edison` | `revision` | a revision is written |
 | `VERDICT` | `punk-01-shaka` | `verdict` | a verdict is written |
 | `HITL_APPROVAL` | `stella` | `approval` | Stella approves (or aborts) |
-| `EXECUTION` | `punk-05-atlas` | `artifact` | artifacts are written (the phase is entered again after each `rework`) |
+| `EXECUTION` | `punk-05-atlas` (Edison in a final correction, see "Final correction") | `artifact` (a `revision` in a final correction) | artifacts are written (the phase is entered again after each `rework`); in a final correction, the revision is written |
 | `OPERATIONS` | `punk-06-york` | `ops_log` | the ops log says `ready_to_close: true`, or `stella` decides at the pause (`close`, `rework`, `incomplete` or `aborted`) |
 | `COMPLETED` / `INCOMPLETE` / `FAILED` / `ABORTED` | — | — | terminal |
 
 ### Rules
 
-- **Skipping.** A phase whose satellite is not in the roster is skipped; the mission moves to the next active phase in the order above. `DEFINED`, `VERDICT` and the terminal states are never skipped.
+- **Skipping.** A phase whose satellite is not in the roster is skipped; the mission moves to the next active phase in the order above. `DEFINED`, `VERDICT` and the terminal states are never skipped. `EXECUTION` is not skipped when a final correction is due, even though `punk-05-atlas` is not in the roster.
 - **Research rounds.** `mission.research_rounds` (default 1) caps the number of entries into `RESEARCH`; `state.research_round` counts them (0 until the first).
   - After a round, the mission goes `RESEARCH` → `RESEARCH` if at least one `finding` of that round carries `gaps` AND `state.research_round < mission.research_rounds`; otherwise it continues to the next active phase.
   - Every `phase_changed` into `RESEARCH` MUST carry `research_round`.
@@ -160,10 +162,10 @@ stateDiagram-v2
 - **Verdict.** Shaka's verdict is one of `APPROVED`, `NEEDS_REVISION`, `REJECTED`.
   - `NEEDS_REVISION` returns to `REVISION` and counts toward the loop limit. It is only valid while `iteration < max_iterations`; once the limit is reached, Shaka MUST choose `APPROVED` or `REJECTED`.
   - Shaka MAY overrule a critique with `blocking: true` if it is not supported by the mission goal, constraints or findings. An overruled critique counts as resolved for the verdict. Overruling MUST be justified explicitly in the verdict content, referencing the goal, constraint or finding it relies on. Overruling never changes the critique record (append-only).
-  - Shaka MUST NOT approve a plan that leaves a deliverable named in the done-criteria unplanned. An `APPROVED` verdict lists the non-blocking improvements to apply under "Apply at execution"; they form part of the approved plan.
+  - Shaka MUST NOT approve a plan that leaves a deliverable named in the done-criteria unplanned. An `APPROVED` verdict lists the non-blocking improvements to apply under "Apply at execution"; they form part of the approved plan. They are applied by `punk-05-atlas` at execution or, when it is not in the roster, by `punk-03-edison` in the final correction (see "Final correction").
   - `REJECTED` moves the mission to `FAILED` unless `stella` restarts it. A restart is a new mission that may reference the old records.
   - `APPROVED` moves the mission to `HITL_APPROVAL`, or directly to the next active phase if no checkpoint is required (see below).
-- **No active execution.** If `punk-05-atlas` is not in the roster, the approved `proposal`/`revision` is the deliverable and the mission continues to `OPERATIONS` (if active) or `COMPLETED`.
+- **No active execution.** If `punk-05-atlas` is not in the roster, the approved `proposal`/`revision` is the deliverable, unless a final correction was made (then the `revision` of the final correction is the deliverable), and the mission continues to `OPERATIONS` (if active) or `COMPLETED`.
 - **Refusals.** A satellite that cannot do what its phase asks writes a `refusal` instead of the expected record. It MUST NOT write an empty or placeholder record (for example an `artifact` saying that nothing was produced).
   - A `refusal` does not complete the phase. The flavor MUST stop, emit `hitl_requested` with `kind: "refusal"` and wait for `stella`, who chooses `reactivate`, `incomplete` or `aborted`.
   - `reactivate` runs the same satellite again and is valid only if `stella` supplies, with the decision, a `note` saying what was missing or how to proceed. A reactivated satellite does not receive `refusal` records in its context unless its "Reads" column includes them (`punk-01-shaka` and `punk-06-york` do read them), and a refusal adds nothing it lacked, so without the note it would face the same situation and refuse again. Flavors MUST NOT accept `reactivate` without that note.
@@ -184,6 +186,18 @@ stateDiagram-v2
   - The cycles used are the number of `hitl_resolved` events with `decision: "rework"`. They are derived from the events and not stored.
   - `punk-05-atlas` MUST write a new `artifact` (the existing rule of the phase). Nothing is edited: the earlier `artifact` and the `ops_log` stay on record (append-only).
   - `punk-06-york` then checks again. `ready_to_close: true` moves the mission to `COMPLETED` without a pause; `false` raises the same `ops_not_ready` pause, with `rework` offered again only if cycles remain.
+- **Final correction (since 0.6.0).** Without `punk-05-atlas`, nobody would apply what the verdict lists under "Apply at execution". The final correction closes that gap: `punk-03-edison` applies those points and delivers the clean version.
+  - `mission.final_correction` is an optional boolean. An absent value means `false`, so a mission written before 0.6.0 behaves as it did. New missions use `true` by default.
+  - It is due when all of these hold: `mission.final_correction` is `true`; `punk-05-atlas` is not in the roster; `punk-03-edison` is in the roster; the verdict just issued is `APPROVED`; and its "Apply at execution" section lists at least one point. If any fails, the mission continues as before ("No active execution").
+  - It adds no phase. It is the phase `EXECUTION` with `punk-03-edison` as the active satellite, entered after `HITL_APPROVAL` if that phase is active and directly after `VERDICT` otherwise. Where `punk-05-atlas` is in the roster, `punk-05-atlas` is always the active satellite of `EXECUTION`. The events are those of any phase: `phase_changed` into `EXECUTION`, `satellite_activated` of `punk-03-edison`, `record_written`, `satellite_idle` and the next `phase_changed`.
+  - `punk-03-edison` writes exactly one `revision`. Its content is the complete deliverable with every point applied and nothing else: no record ids, no reference to records, verdicts or the mission process, and it respects any length limit in the goal or the constraints. Its `refs` include the `APPROVED` verdict and the plan that verdict evaluated. It applies the listed points and changes no decision, figure, step, condition or risk warning of the plan. If the approved plan already exceeds the length limit, `punk-03-edison` MAY condense the wording and leave out the working sections that the goal does not ask for (for example the alternatives considered or a table of changes) to meet the limit; condensing never changes a decision, figure, step, condition or risk warning.
+  - A flavor MUST reject a delivery that does not have exactly one `revision`, whose `refs` omit the `APPROVED` verdict, or whose content contains a record id. The length limit is written in free text in the goal, so the flavor does not check it; `punk-03-edison` is bound by it and `punk-06-york`, if active, checks it.
+  - There is no new review: neither `punk-01-shaka` nor `punk-02-lilith` runs again, the verdict stays final, and the `REVISION` counter and `max_iterations` are not touched.
+  - After it, the mission goes to `OPERATIONS` if `punk-06-york` is in the roster, and to `COMPLETED` otherwise. `rework` is not offered, because it requires `punk-05-atlas`.
+  - The refusal rules apply as in any phase: if `punk-03-edison` writes a `refusal`, the flavor pauses for `stella`, who may `reactivate` (once per entry), or choose `incomplete` or `aborted`. The approved plan is then not corrected, and the final report MUST show it as such. A delivery that fails validation is not a refusal.
+  - **Lost points.** If the verdict has a line that holds only the title "Apply at execution", in any format (a Markdown heading of any level, bold or other emphasis, no mark at all, a trailing colon), the flavor finds no points under it, and the lines after it do not say that there are none (for example "None"), the flavor MUST NOT skip the correction in silence. The title written inside a sentence does not count. In that case: it MUST warn `stella` that the verdict may carry points that nobody will apply, before the approval if there is one and in the final report. The mission then continues without a final correction. Extracting the points stays strict: when in doubt it finds none, and the warning is what makes that visible.
+  - **The answer alone.** When a final correction was made, the flavor MUST also offer, besides the full report, the content of that final `revision` on its own, with nothing added, so that `stella` can use it as it is.
+  - The approval of `stella` covers the verdict, not the corrected text: she sees the corrected text at the end, in the report.
 - **Incomplete.** `INCOMPLETE` is terminal (`state.status: "incomplete"`) and is reached only by `stella`'s decision at a refusal or `ops_not_ready` pause; the flavor emits `mission_incomplete` with a `reason`.
   - It means that work was done but the goal was not fully met. It is distinct from `FAILED` (a `REJECTED` verdict or an unrecoverable error) and from `ABORTED`.
   - An `INCOMPLETE` mission keeps all its records.
@@ -211,7 +225,7 @@ Extraction relaxes what an engine accepts, not what a satellite is asked to prod
 ## Human-in-the-loop checkpoints
 
 - **Mandatory before `EXECUTION`.** If `punk-05-atlas` is in the roster, the mission MUST pass `HITL_APPROVAL`: execution never starts without a `stella` `approval` record.
-- **Optional after `VERDICT`.** In every other case `stella` MAY require `HITL_APPROVAL`; Light mode typically uses it as the only human gate. When not required, the phase is skipped.
+- **Optional after `VERDICT`.** In every other case `stella` MAY require `HITL_APPROVAL`; Light mode typically uses it as the only human gate. When not required, the phase is skipped. A final correction (see "Final correction") adds no gate: it runs after this one, if it is active.
 - **Declining.** At `HITL_APPROVAL`, `stella` either approves (writes an `approval` record) or aborts the mission. To change course instead, `stella` aborts and starts a new mission.
 - **Sources before approval.** Before asking `stella` to approve, the flavor's engine MUST show the external sources that support the decision (those listed in the mission's `finding` records), and MUST state how many findings are `unsourced`.
 - **Abort at any time.** `stella` can move the mission to `ABORTED` from any non-terminal state.
@@ -238,6 +252,7 @@ Every flavor MUST implement:
 - [ ] Research rounds: `research_rounds` (default 1), `state.research_round`, and re-entry into `RESEARCH` only when gaps are declared and the limit allows it.
 - [ ] Search budget: the web-search limit (`search_limit`) is per research round and shared by every invocation of `punk-04-pythagoras` in it. An engine MAY enforce it and, if it does, SHOULD record `payload.searches` in the `satellite_idle` event of `punk-04-pythagoras` (see "Search budget").
 - [ ] Shaka's verdict rules, including the forced `APPROVED`/`REJECTED` choice once the loop limit is reached.
+- [ ] The final correction: `mission.final_correction` (absent means `false`), the conditions that make it due, `punk-03-edison` as the active satellite of `EXECUTION` only without `punk-05-atlas`, the three checks on its delivery, the warning about lost points, and the final `revision` offered on its own (see "Final correction").
 - [ ] Refusals: the pause for `stella`, `reactivate` only with her `note`, the limit of one reactivation per phase entry, and no automatic retry or reassignment.
 - [ ] Flags: the verdict gate on `flag_resolutions`, and later flags in the final report.
 - [ ] The `ready_to_close` check of every `ops_log`, with its `ops_not_ready` pause, in which `rework` is offered according to the cap `max_rework_cycles` (absent means 0), with the event order described in "Rework".

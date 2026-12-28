@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import TYPE_CHECKING
 
 from punk_core.protocol import (
-    PHASE_PRODUCES,
+    produced_type,
     DRAFT_FIELDS,
     DRAFT_REQUIRED,
     RUNTIME_FIELDS,
@@ -202,6 +203,36 @@ def parse_drafts(text: str) -> tuple[list, dict | None]:
     return drafts, {"extracted": True, "leading_chars": start, "trailing_chars": len(text) - end}
 
 
+_RECORD_ID = re.compile(r"(?<![\w-])r-\d+(?![\w-])", re.IGNORECASE)
+_ID_FORM = re.compile(r"r-\d{3,}")  # lower case on purpose: "R-410" in a text is not a record id
+
+
+def final_correction_errors(m: Mission, drafts: list) -> list[str]:
+    """The checks on the delivery of a final correction (EXECUTION by punk-03-edison, no refusal).
+
+    The word limit of the goal is free text and is not checked here."""
+    revisions = [(i, d) for i, d in enumerate(drafts) if isinstance(d, dict) and d.get("type") == "revision"]
+    if len(revisions) != 1:
+        return [f"a final correction must contain exactly one 'revision' (found {len(revisions)})"]
+    i, rev = revisions[0]
+    tag = f"draft[{i}]"
+    errors = []
+    verdict = m.last_record("verdict")
+    refs = rev.get("refs")
+    if verdict is not None and (not isinstance(refs, list) or verdict["id"] not in refs):
+        errors.append(f"{tag}: the refs of a final correction must include the APPROVED verdict {verdict['id']}")
+    content = rev.get("content")
+    if isinstance(content, str):
+        existing = {r["id"].lower() for r in m.doc["records"]}
+        found = sorted({x.lower() for x in _RECORD_ID.findall(content)
+                        if x.lower() in existing or _ID_FORM.fullmatch(x)})
+        if found:
+            errors.append(
+                f"{tag}: the content of a final correction must not contain record ids (found {', '.join(found)})"
+            )
+    return errors
+
+
 def validate_drafts(m: Mission, text: str) -> tuple[list[dict], dict | None]:
     """Check the drafts of the active phase; returns (drafts, delivery) as parse_drafts does."""
     if m.doc["state"]["status"] != "active":
@@ -214,7 +245,7 @@ def validate_drafts(m: Mission, text: str) -> tuple[list[dict], dict | None]:
     drafts, delivery = parse_drafts(text)
 
     errors = []
-    produced = PHASE_PRODUCES[phase]
+    produced = produced_type(phase, actor)
     ids = {r["id"] for r in m.doc["records"]}
     flags = [r["id"] for r in m.doc["records"] if r["type"] == "flag"]
     flag_ids = set(flags)
@@ -315,6 +346,8 @@ def validate_drafts(m: Mission, text: str) -> tuple[list[dict], dict | None]:
         errors.append(f"{phase} must produce at least one {produced!r} record")
     if produced in ("critique", "verdict") and counts.get(produced, 0) > 1:
         errors.append(f"{phase} must contain exactly one {produced!r} record")
+    if phase == "EXECUTION" and actor == "punk-03-edison" and not refusals:
+        errors += final_correction_errors(m, drafts)
     if errors:
         raise EngineError(errors)
     return drafts, delivery

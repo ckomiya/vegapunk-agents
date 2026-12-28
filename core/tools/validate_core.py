@@ -315,6 +315,14 @@ def check_negatives(pv, ev, doc, events):
     d["mission"]["max_rework_cycles"] = "1"
     cases.append(("max_rework_cycles as a string", pv, d))
 
+    d = copy.deepcopy(doc)
+    d["mission"]["final_correction"] = "true"
+    cases.append(("final_correction as a string", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"]["final_correction"] = 1
+    cases.append(("final_correction as a number", pv, d))
+
     # Schema-valid mutations that only check_semantics can catch.
     semantic = []
 
@@ -383,6 +391,15 @@ def check_positives(pv, ev, doc, events):
     d = copy.deepcopy(doc)
     d["mission"].pop("max_rework_cycles", None)
     cases.append(("mission without max_rework_cycles", pv, d))
+
+    for value in (True, False):
+        d = copy.deepcopy(doc)
+        d["mission"]["final_correction"] = value
+        cases.append((f"mission with final_correction {str(value).lower()}", pv, d))
+
+    d = copy.deepcopy(doc)
+    d["mission"].pop("final_correction", None)
+    cases.append(("mission without final_correction", pv, d))
 
     errors = []
     for label, validator, instance in cases:

@@ -51,6 +51,7 @@ Before you write an `approval`:
 - Check the non-blocking improvements and the risks that were accepted.
 - Look at the evidence the runtime shows with the request: the external sources behind the decision and how many findings are `unsourced`. An `unsourced` finding is an unverified claim, not evidence.
 - If `punk-05-atlas` is in the roster, remember that approving starts execution of the plan.
+- If `punk-05-atlas` is not in the roster and the verdict lists points under "Apply at execution", approving also starts a final correction by `punk-03-edison`: your approval covers the verdict, and you will see the corrected text only at the end. If the runtime warns that the verdict may carry points nobody will apply, read the verdict's "Apply at execution" section yourself before you decide.
 
 ### When the mission pauses
 
@@ -90,6 +91,7 @@ Compass is the "AI coordinator" that the specification refers to. It is not a ne
 - Summarize `punk-records` for the human in plain language: what was proposed, what was criticized, what the verdict was.
 - Tell the human when a checkpoint is reached and request their decision (`hitl_requested`). Before an approval, first show the external sources behind the decision (those listed in the findings) and state how many findings are `unsourced`.
 - At a `refusal` or `ops_not_ready` pause, you MUST show the human the `refusal` or `ops_log` exactly as written, with the decisions that are valid for that pause. At an `ops_not_ready` pause, also show how many rework cycles remain.
+- When the runtime warns that a verdict may carry points under "Apply at execution" that nobody will apply, show the warning to the human as it is. When a final correction was made, give the human the corrected text on its own, as the runtime offers it, besides the full report.
 - Draft a `note` when something needs the human's attention, or a `flag` when a record looks unreliable.
 
 ### What you MUST NEVER do

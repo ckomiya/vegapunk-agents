@@ -83,8 +83,10 @@ Only for NEEDS_REVISION: the specific changes needed. Otherwise "None".
 Optional improvements that do not affect the decision.
 
 ## Apply at execution
-Only for APPROVED: the non-blocking improvements Atlas must apply when executing. "None" if there are none.
+Only for APPROVED: the non-blocking improvements that must be applied at execution, by Atlas or, when Atlas is not in the roster, by Edison in a final correction. One numbered or bulleted item per point, each concrete and self-contained. If there are none, the single word "None".
 ```
+
+The heading MUST be written as `## Apply at execution`, with no bold or other decoration, and the points MUST come right under it as a list. The runtime reads that section to know whether anything is left to apply.
 
 Set `confidence` to how sure you are of the verdict, not of the solution.
 
@@ -100,7 +102,8 @@ Set `confidence` to how sure you are of the verdict, not of the solution.
 - A `flag` of your own MUST come after the `verdict` in your array: it has no id yet, so that verdict cannot resolve it. Whatever affects your decision MUST be stated in the verdict itself.
 - You MUST list required changes only for `NEEDS_REVISION`, and keep them specific and checkable.
 - You MUST NOT issue `APPROVED` for a plan that leaves any deliverable named in the done-criteria unplanned. If `max_iterations` has been reached, you MUST choose `REJECTED` and state what is missing.
-- In an `APPROVED` verdict, you MUST list under "Apply at execution" the non-blocking improvements Atlas must apply; improvements not listed there are optional.
+- In an `APPROVED` verdict, you MUST list under "Apply at execution" the non-blocking improvements that must be applied at execution (by Atlas, or by Edison in a final correction when Atlas is not in the roster); improvements not listed there are optional. Each point MUST be a correction of the deliverable, not an instruction about process, and MUST be specific enough to be applied without asking you.
+- You MUST NOT list under "Apply at execution" something that is a required change: that is a reason for `NEEDS_REVISION` (or `REJECTED`), not for `APPROVED`.
 - You MUST judge against the stated goal and constraints, not against your own preferences.
 - You MUST NOT write the proposal, the revision or the critique yourself.
 - You MUST NOT approve on behalf of the human. Your `APPROVED` is a technical verdict; the human gate is separate.

@@ -139,6 +139,27 @@ def get_context(
 
 
 DELIVERABLE_FILE = "deliverable.md"
+ANSWER_FILE = "answer.md"
+EDISON = "punk-03-edison"
+
+
+def _final_revision(records: list[dict]) -> dict | None:
+    """The revision of the final correction (EXECUTION by punk-03-edison), the latest one; None if there is none."""
+    return next(
+        (r for r in reversed(records)
+         if r["type"] == "revision" and r["phase"] == "EXECUTION" and r["author"] == EDISON),
+        None,
+    )
+
+
+def _approved_plan(records: list[dict], verdict: dict) -> dict | None:
+    """The plan the verdict evaluated: the latest proposal or revision it refs, else the latest one before it."""
+    by_id = {r["id"]: r for r in records}
+    refd = [by_id[x] for x in verdict.get("refs", []) if x in by_id and by_id[x]["type"] in ("proposal", "revision")]
+    if refd:
+        return max(refd, key=records.index)
+    before = [r for r in records[: records.index(verdict)] if r["type"] in ("proposal", "revision")]
+    return before[-1] if before else None
 
 
 def write_report(directory: Path, *, runtime_dir: Path) -> dict:
@@ -164,6 +185,14 @@ def write_report(directory: Path, *, runtime_dir: Path) -> dict:
     unfinished = paused or status == "incomplete"
     if unfinished:  # what was produced so far helps stella decide
         chosen = [r for r in records if r["type"] == "artifact"]
+    final = _final_revision(records)
+    uncorrected = None  # the approved plan, when a final correction was due and was not made
+    if final is not None:  # the corrected text is the deliverable, in any state
+        chosen = [final] + [r for r in chosen if r["type"] == "artifact"]
+    elif verdict and m.final_correction_due() and (paused or status in ("aborted", "incomplete")):
+        uncorrected = _approved_plan(records, verdict)
+        if uncorrected is not None:
+            chosen = [uncorrected] + [r for r in chosen if r is not uncorrected]
     if verdict:
         chosen.append(verdict)
     if unfinished:
@@ -182,8 +211,19 @@ def write_report(directory: Path, *, runtime_dir: Path) -> dict:
         f"# Mission {m.doc['mission']['id']}\n\n"
         f"- Status: {status}{suffix}\n- Iteration: {m.iteration}\n"
     ]
+    warning = m.lost_points_warning()
+    if warning:
+        parts.append(f"## Warning\n\n{warning}\n")
     for r in chosen:
-        parts.append(f"## {r['id']} — {r['author']} ({r['type']})\n\n{r['content']}\n")
+        if r is uncorrected:
+            parts.append(
+                f"## {r['id']} — {r['author']} ({r['type']}) — NOT CORRECTED\n\n"
+                "**This is the approved plan as written. The final correction was due and was not made, "
+                "so the points under \"Apply at execution\" are NOT applied.**\n\n"
+                f"{r['content']}\n"
+            )
+        else:
+            parts.append(f"## {r['id']} — {r['author']} ({r['type']})\n\n{r['content']}\n")
     if ops_log:
         parts.append(f"## Operations check (punk-06-york)\n\n{ops_log['content']}\n")
     if late_flags:
@@ -204,13 +244,18 @@ def write_report(directory: Path, *, runtime_dir: Path) -> dict:
     if reason:
         parts.append(f"## Recorded reason\n\n{reason}\n")
     path = directory / DELIVERABLE_FILE
+    files = {path: "\n".join(parts).encode("utf-8")}
+    answer_path = directory / ANSWER_FILE if final is not None else None
+    if answer_path is not None:  # the content of the final revision and nothing else
+        files[answer_path] = final["content"].encode("utf-8")
     try:
-        atomic_write_all({path: "\n".join(parts).encode("utf-8")})
+        atomic_write_all(files)
     except OSError as exc:
         raise EngineError(f"cannot write {path}: {exc}") from None
     return {
         "ok": True,
         "path": str(path),
+        **({"answer_path": str(answer_path)} if answer_path is not None else {}),
         "status": status,
         "reason": reason,
         "iteration": m.iteration,

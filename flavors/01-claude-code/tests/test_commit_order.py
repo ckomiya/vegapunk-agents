@@ -98,7 +98,7 @@ def prep_refusal(case):
 
 
 # Expected digests per scenario, captured on the commit BEFORE the commit-order fix (B-5a), in canonical form.
-# Only the digest of punk-records.json changed since: a new mission always writes `max_rework_cycles` (0.5.0).
+# Only the digest of punk-records.json changed since: a new mission always writes `max_rework_cycles` (0.5.0) and `final_correction` (0.6.0).
 EXPECTED_DIGESTS = {
     "init": {
         "output":
@@ -110,7 +110,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "03dc353e6aa1882ccef8e08fb41144520b424d37424dcc067803d6fa8738b248",
         "file:punk-records.json":
-            "26a3999781000a4866d63cdce8ca1c2eae38f4b00f2839030b4de628f06b196b",
+            "8dc4d6928b68be4bf784ba4335a5d19b52973d7b711b922f84d737947bb8cebe",
     },
     "append": {
         "output":
@@ -124,7 +124,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "599029a6529693a2cc076dab8f674d863740e2f2721c400200877a28a8d64f62",
         "file:punk-records.json":
-            "b05254da46de9a519dca4af8e607eb0e15a19686b51def0f2b380cf61c6f2354",
+            "f4d62102af11b1dba62ccd7eaa5000182b5e8753f0756f558102f89bf948975f",
     },
     "note": {
         "output":
@@ -138,7 +138,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "3d80d9c9c5bd93e4cc9147fecbfec76ad347fba08ac1d6b3c11afd079e573c82",
         "file:punk-records.json":
-            "0662b401500aefd2690816fc0af5b60b58d192a26ae8beb2c0e9b0b0542ec00f",
+            "5210adfe9eb2e4931342194e24b8be6cfcd207d649178f99d7b2b0b62b1404c7",
     },
     "flag": {
         "output":
@@ -152,7 +152,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "8f62e8c56f749fb047004973634439f8efa68f443469d56ef45e89cd444ce734",
         "file:punk-records.json":
-            "f40153641048f8bf7d92d5640a5c97f544cf199b3573ece96ab01a4b0b30f6b2",
+            "1397ae7bb010ff4f02ad69920a964246e4645abad78ee56e0133c689baad01d6",
     },
     "approve": {
         "output":
@@ -168,7 +168,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "c1939d44cf5397f8b4246fefe361db142606781ed161355a1acbe6358621419d",
         "file:punk-records.json":
-            "1e79f84a4f8d5196bccfafb131eac96d816c392adea792605a5f6243e6692ab8",
+            "ab18039cd39b74f9a8f2def8ed3c53d1e6274500a67ab98a60400d6cfb5eedd4",
     },
     "decide-reactivate": {
         "output":
@@ -182,7 +182,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "6c1c7036634d02f00e047000828fd989a80534bd906ec795377c48319d3e2740",
         "file:punk-records.json":
-            "d7c670906c90b2e1086dc8e63e79eacc7b212d1cd8cc5f77820717e07e9f4528",
+            "f49a254a1feebaf81ccbbe970bdaa5ac9449c29efe848be4338e9af1c7a40c7c",
     },
     "decide-incomplete": {
         "output":
@@ -194,7 +194,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "aa85f0a1e3d94842ec1226cdb10cf76814793e5ac12e700eb3e922c712338a68",
         "file:punk-records.json":
-            "3c511d16352b84ef5ae54b6c42821bdd0555002cf6888a97ac53c6e98e98c0b9",
+            "9e95d5c120f83be157e093c46e867806bf9a1a745963dc2d3b6fe05a28fa7140",
     },
     "abort": {
         "output":
@@ -206,7 +206,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "266124e4dd9ac758ab3f613301e9b7bbe442b97df0c08c47e3f4d201a3c3a60f",
         "file:punk-records.json":
-            "11ad6b1b02d5f433c973e3ac5b93c68548a0c1fd5bb6d5448d2956781d157774",
+            "bb9f5ed36f0e21805671fae8d9bd762d72240525981082fa8999597c87c48236",
     },
     "fail": {
         "output":
@@ -218,7 +218,7 @@ EXPECTED_DIGESTS = {
         "file:events.jsonl":
             "ed81b53120e6bfbdf41b501efc0a3a965300737fbfb63c474caaa61240128711",
         "file:punk-records.json":
-            "a99768a678f3010ec267f0a4072ec3496e023b057e21d4afdf0d34e7571e18de",
+            "36d51bf019b646fb65d0b9a56f18b55509c558acb99b33e268aa2d0ebf179592",
     },
 }
 

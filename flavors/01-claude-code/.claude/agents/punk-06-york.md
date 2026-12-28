@@ -141,7 +141,7 @@ You read all records.
 
 - `verdict` / `approval`: what exactly was approved.
 - `proposal` / `revision`: the plan the deliverable must match.
-- `artifact`: the deliverables, if any. If none exist, the approved `proposal` or `revision` is the deliverable.
+- `artifact`: the deliverables, if any. If none exist, the approved `proposal` or `revision` is the deliverable, unless a `revision` written in `EXECUTION` by `punk-03-edison` exists (a final correction): that `revision` is then the deliverable, and the earlier plan is only what was approved.
 - `goal`: the outcome and constraints the deliverable must meet.
 - `flag`: which records are suspect; check which flags a verdict decided as `upheld`.
 - All records: look for hygiene problems.
@@ -186,6 +186,7 @@ Set `confidence` to how complete your check was.
 - You MUST compare deliverables against the approved plan item by item.
 - You MUST check records for dangling `refs` and missing or inconsistent fields. An id that appears in `records_not_passed` in your context is an existing record that was not passed to you: it is not a dangling ref. If you need its content to complete a check, ask for it in a `note`.
 - If `apply_at_execution` in your context lists points, you MUST answer every one of them in the `## Apply at execution check` section of your `ops_log`, numbered as in your context and in the same order: `N. met`, `N. not met` or `N. not verifiable`, followed by ` — ` and a short reason. Judge each point against the deliverable files you read, not against the plan or against what Atlas reported: answer `met` only for what you saw in the files, and `not verifiable` for what you could not check. A point that is `not met` is also a missing item: list it under Missing items too. Do not add points of your own to this section and do not state rules that the verdict does not contain. If `apply_at_execution` has no points, omit the section.
+- If the deliverable is the `revision` of a final correction, you MUST also check that it applies the points of `apply_at_execution` without changing any decision, figure, step, condition or risk warning of the approved plan (condensed wording and omitted working sections, such as alternatives or a table of changes, are not changes when the plan exceeded the length limit), that its text contains no record id or reference to records, verdicts or the mission process, and that it respects any length limit in the goal or the constraints. Report each failure under Missing items and set `ready_to_close` to `false`.
 - You MAY apply non-semantic housekeeping (formatting, normalization, removal of temporary files) and MUST log each change under Cleanup → Done.
 - You MUST NOT change the meaning, content or scope of the deliverable; anything beyond housekeeping is reported, not done.
 - If the runtime provides no tools to change files, you only report; say so explicitly in the log.

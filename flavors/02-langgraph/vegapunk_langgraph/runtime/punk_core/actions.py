@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from punk_core.protocol import (
-    PHASE_PRODUCES,
+    produced_type,
     RECORDS_FILE,
     ENGINE_FILE,
     SCHEMA_VERSION,
@@ -238,7 +238,7 @@ def append_drafts(directory: Path, *, runtime_dir: Path, drafts: TextSource) -> 
     refusal = next((r for r in written if r["type"] == "refusal"), None)
     # Any ops_log that says "not ready" holds the mission, whatever the others say.
     not_ready = next((r for r in reversed(written) if r["type"] == "ops_log" and not r["ready_to_close"]), None)
-    main_rec = next((r for r in written if r["type"] == PHASE_PRODUCES[phase]), None)
+    main_rec = next((r for r in written if r["type"] == produced_type(phase, actor)), None)
     if refusal:  # the phase is not completed: stop and wait for stella
         m.add_event(
             "hitl_requested",
@@ -310,6 +310,7 @@ def init_mission(
     search_limit: int = DEFAULT_SEARCH_LIMIT,
     draft_words: int = DRAFT_WORDS,
     max_rework_cycles: int = DEFAULT_MAX_REWORK_CYCLES,
+    final_correction: bool = True,
 ) -> dict:
     records_schema, event_schema, roles = load_runtime_files(runtime_dir)
     errors = []
@@ -326,6 +327,8 @@ def init_mission(
         errors.append("research_rounds must be >= 1")
     if isinstance(max_rework_cycles, bool) or not isinstance(max_rework_cycles, int) or max_rework_cycles < 0:
         errors.append("max_rework_cycles must be an integer >= 0")
+    if not isinstance(final_correction, bool):
+        errors.append("final_correction must be a boolean")
     if mode not in DEFAULT_ROSTERS:
         errors.append(f"unknown mode {mode!r}; valid: {', '.join(DEFAULT_ROSTERS)}")
     roster = list(roster) if roster else list(DEFAULT_ROSTERS.get(mode, ()))
@@ -354,6 +357,7 @@ def init_mission(
             "max_iterations": max_iterations,
             "research_rounds": research_rounds,
             "max_rework_cycles": max_rework_cycles,
+            "final_correction": final_correction,
             "created_at": ts,
         },
         "state": {"phase": "DEFINED", "iteration": 0, "research_round": 0, "status": "active", "updated_at": ts},

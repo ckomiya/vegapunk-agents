@@ -45,6 +45,15 @@ PHASE_PRODUCES = {
     "EXECUTION": "artifact",
     "OPERATIONS": "ops_log",
 }
+
+
+def produced_type(phase: str, actor: str | None = None) -> str:
+    """The record type a phase produces; in EXECUTION it depends on who is active (final correction)."""
+    if phase == "EXECUTION" and actor == "punk-03-edison":
+        return "revision"
+    return PHASE_PRODUCES[phase]
+
+
 # What stella may be asked to decide on (the kind of a hitl_requested event) and what `decide` takes.
 PAUSE_KINDS = ("approval", "refusal", "ops_not_ready")
 DECISIONS = ("reactivate", "incomplete", "close", "rework")

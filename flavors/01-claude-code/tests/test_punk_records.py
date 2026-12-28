@@ -5008,7 +5008,7 @@ class InitCommandTests(Base):
                   "content": content, "refs": [], "created_at": ts}
         mission = {"id": mission_id, "goal": goal, "mode": mode, "roster": roster, "constraints": list(constraints),
                    "max_iterations": max_iterations, "research_rounds": research_rounds,
-                   "max_rework_cycles": 1, "created_at": ts}
+                   "max_rework_cycles": 1, "final_correction": True, "created_at": ts}
         state = {"phase": phase, "iteration": 0, "research_round": 1 if phase == "RESEARCH" else 0,
                  "status": "active", "updated_at": ts}
         changed = {"from": "DEFINED", "to": phase, **({"research_round": 1} if phase == "RESEARCH" else {})}

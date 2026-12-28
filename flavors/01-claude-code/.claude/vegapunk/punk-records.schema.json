@@ -37,6 +37,10 @@
           "minimum": 0,
           "description": "Optional. Maximum number of times stella may send the work back from OPERATIONS to EXECUTION (rework). Absent means 0."
         },
+        "final_correction": {
+          "type": "boolean",
+          "description": "Optional. true if, without punk-05-atlas, punk-03-edison applies the points of 'Apply at execution' of an APPROVED verdict in a final correction. Absent means false."
+        },
         "created_at": { "$ref": "#/$defs/timestamp" }
       }
     },

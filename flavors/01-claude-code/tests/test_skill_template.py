@@ -63,6 +63,48 @@ class SkillTemplateTests(unittest.TestCase):
         self.assertEqual(len(template), 1)
         self.assertEqual(fixed_lines(self.engine), template)
 
+    # -- final correction (specification 0.6.0) --------------------------------
+    def flat(self):
+        return " ".join(self.engine.split())
+
+    def test_approval_pause_explains_the_final_correction(self):
+        approval = self.flat().split("#### kind: approval", 1)[1].split("#### kind: refusal", 1)[0]
+        for phrase in ("Atlas is not in the roster", "Apply at execution", "starts the final correction",
+                       "covers the verdict, not the corrected text", "see the corrected text at the end"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, approval)
+
+    def test_warnings_are_shown_verbatim(self):
+        flat = self.flat()
+        self.assertIn("If `next.warning` is present, show it to Stella verbatim", flat)
+        approval = flat.split("#### kind: approval", 1)[1].split("#### kind: refusal", 1)[0]
+        self.assertIn("`next.warning`", approval)
+        self.assertIn('If `deliverable.md` has a "Warning" section', flat)
+
+    def test_final_report_always_shows_the_final_revision(self):
+        report = self.flat().split("### completed / incomplete / failed / aborted", 1)[1]
+        self.assertIn("If `report` returned `answer_path`", report)
+        sentence = report.split("If `report` returned `answer_path`", 1)[1].split("- If the status", 1)[0]
+        for phrase in ("ALWAYS show", "with `show`", "even if `passed_hitl` is true", "Stella has not seen it",
+                       "Give her the `answer_path`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, sentence)
+
+    def test_uncorrected_plan_is_shown_as_not_corrected(self):
+        report = self.flat().split("### completed / incomplete / failed / aborted", 1)[1]
+        self.assertIn("`incomplete` or `aborted` and the correction was due but not made", report)
+        self.assertIn("NOT CORRECTED", report)
+        self.assertIn("is NOT corrected", report)
+
+    def test_execution_is_not_assumed_to_be_atlas_and_a_revision_is_not_only_revision(self):
+        flat = self.flat()
+        self.assertIn("In EXECUTION the actor is `punk-05-atlas`", flat)
+        self.assertIn("`punk-03-edison` (it writes one `revision`)", flat)
+        self.assertIn("a `revision` is not only a REVISION-phase record", flat)
+        self.assertIn("Without punk-05-atlas, EXECUTION is not skipped", flat)
+        # the roster summary no longer says Atlas is the only possible executor in a way that hides the correction
+        self.assertIn("only `punk-03-edison` (final correction) or `punk-05-atlas` (execution)", flat)
+
 
 if __name__ == "__main__":
     unittest.main()

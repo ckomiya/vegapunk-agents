@@ -29,7 +29,10 @@ from punk_core.storage import (
     check_schema_version,
     load_runtime_files,
 )
-from punk_core.context import write_context_file, build_context
+from punk_core.context import write_context_file, build_context, verdict_points, lost_points
+
+ATLAS = "punk-05-atlas"
+EDISON = "punk-03-edison"
 
 
 class Mission:
@@ -92,11 +95,43 @@ class Mission:
                 and "punk-05-atlas" in self.roster)
 
     @property
+    def final_correction(self) -> bool:
+        """mission.final_correction; absent (a mission written before 0.6.0) or not a boolean means false."""
+        return self.doc["mission"].get("final_correction", False) is True
+
+    def _final_correction_base(self) -> dict | None:
+        """The last verdict if the final-correction conditions hold except the points; None otherwise."""
+        if not self.final_correction or ATLAS in self.roster or EDISON not in self.roster:
+            return None
+        verdict = self.last_record("verdict")
+        if verdict is None or verdict.get("verdict") != "APPROVED":
+            return None
+        return verdict
+
+    def final_correction_due(self) -> bool:
+        verdict = self._final_correction_base()
+        return verdict is not None and bool(verdict_points(verdict["content"]))
+
+    def lost_points_warning(self) -> str | None:
+        """A warning for stella if the final-correction conditions hold but the strict extractor found no points
+        while the verdict has the "Apply at execution" title (see lost_points); otherwise None."""
+        verdict = self._final_correction_base()
+        if verdict is None or verdict_points(verdict["content"]) or not lost_points(verdict["content"]):
+            return None
+        return (
+            f"Warning: verdict {verdict['id']} has an \"Apply at execution\" section, but no points could be read "
+            "from it. If it lists points, nobody will apply them: no final correction will run. "
+            "Read that section of the verdict yourself."
+        )
+
+    @property
     def hitl_after_verdict(self) -> bool:
         return bool(self.engine.get("hitl_after_verdict", False))
 
     def actor_for(self, phase: str) -> str | None:
         """The satellite active in a phase (None for stella/system/terminal phases)."""
+        if phase == "EXECUTION":  # without punk-05-atlas, punk-03-edison makes the final correction
+            return ATLAS if ATLAS in self.roster else EDISON
         for sid in SATELLITES:
             if phase in self.roles.get(sid, {}).get("active_phases", []):
                 return sid
@@ -107,6 +142,8 @@ class Mission:
             return True
         if phase == "HITL_APPROVAL":
             return "punk-05-atlas" in self.roster or self.hitl_after_verdict
+        if phase == "EXECUTION":
+            return ATLAS in self.roster or self.final_correction_due()
         actor = self.actor_for(phase)
         return actor in self.roster
 
@@ -200,14 +237,13 @@ class Mission:
             self.add_event("satellite_activated", satellite, {"phase": to})
         if to == "HITL_APPROVAL":
             verdict = self.last_record("verdict")
-            payload = {
-                "kind": "approval",
-                "reason": (
-                    "Approve the verdict before punk-05-atlas starts execution."
-                    if "punk-05-atlas" in self.roster
-                    else "Approve the verdict before the mission continues."
-                )
-            }
+            reason = (
+                "Approve the verdict before punk-05-atlas starts execution."
+                if "punk-05-atlas" in self.roster
+                else "Approve the verdict before the mission continues."
+            )
+            warning = self.lost_points_warning()
+            payload = {"kind": "approval", "reason": f"{reason} {warning}" if warning else reason}
             if verdict:
                 payload["record_id"] = verdict["id"]
             self.add_event("hitl_requested", "system", payload)
@@ -229,6 +265,10 @@ class Mission:
     # -- next-step report ------------------------------------------------
     def next_info(self, with_context: bool = False) -> dict:
         info = self._next_info()
+        if self.doc["state"]["status"] in ("active", "completed"):
+            warning = self.lost_points_warning()
+            if warning:
+                info["warning"] = warning
         if with_context and info["action"] == "invoke_satellite":
             path, digest = write_context_file(self, info["actor"], build_context(self, info["actor"], False, []))
             info["context_file"] = str(path)

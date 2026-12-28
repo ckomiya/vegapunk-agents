@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 
 ATLAS = "punk-05-atlas"
+EDISON = "punk-03-edison"
 
 
 def readable_types(m: Mission, satellite: str) -> set[str]:
@@ -65,6 +66,17 @@ def select_context(m: Mission, satellite: str, full: bool, include: list[str]) -
         chosen.update(vid for vid in flag_resolvers(records).values() if vid in readable)
         for rid in list(chosen):  # one level of refs, from the records chosen above
             chosen.update(ref for ref in by_id[rid]["refs"] if ref in readable)
+    if final_correction_active(m, satellite):
+        # Final correction: always the APPROVED verdict and the plan it evaluated (its refs, else the latest plan).
+        verdict = m.last_record("verdict")
+        if verdict is not None and verdict["id"] in readable:
+            chosen.add(verdict["id"])
+            plans = [ref for ref in verdict["refs"] if ref in readable and by_id[ref]["type"] in ("proposal", "revision")]
+            if not plans:
+                before = [r for r in records if r["type"] in ("proposal", "revision") and r["id"] in readable
+                          and records.index(r) < records.index(verdict)]
+                plans = [before[-1]["id"]] if before else []
+            chosen.update(plans)
     return [r for r in records if r["id"] in chosen], len(readable)
 
 
@@ -151,6 +163,34 @@ def verdict_points(content: str) -> list[str]:
     return points
 
 
+_TITLE = re.compile(
+    r"^ {0,3}(?:#{1,6}\s+)?(?:(\*{1,3}|_{1,3})\s*)?apply at execution\s*:?\s*(?(1)\1\s*:?\s*)(?:#+\s*)?$",
+    re.IGNORECASE,
+)
+# A line that says ONLY that there are no points (optional list mark, emphasis, final stop, parenthetical note).
+_SAYS_NONE = re.compile(
+    r"^(?:(?:\d+[.)]|[-*])\s+)?[*_]*(?:none|n/a|not applicable|no points?|nothing(?: to apply)?)"
+    r"[*_]*\s*[.!]?\s*[*_]*(?:\([^()]*\))?\s*[.!]?\s*[*_]*$",
+    re.IGNORECASE,
+)
+
+
+def lost_points(content: str) -> bool:
+    """True if the verdict has a line that holds only the title "Apply at execution" (any heading level, emphasis
+    or none, with or without a colon; never inside a sentence) and the lines after it do not say there are no
+    points. The caller decides whether the extractor found none. Deliberately independent of verdict_points."""
+    lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    start = next((i for i, line in enumerate(lines) if _TITLE.match(line)), None)
+    if start is None:
+        return False
+    for line in lines[start + 1:]:
+        if _ANY_HEADING.match(line):
+            break
+        if _SAYS_NONE.match(line.strip()):
+            return False
+    return True
+
+
 def not_passed_index(m: Mission, satellite: str, passed: list[dict]) -> list[dict]:
     """Metadata (never content) of the records the satellite may read that are not in `passed`."""
     reads = readable_types(m, satellite)
@@ -193,10 +233,21 @@ def sources_index(passed: list[dict]) -> list[dict]:
     return list(found.values())
 
 
+FINAL_CORRECTION_LENGTH_RULE = (
+    "The length limit stated in the goal or the constraints applies to the content of your revision; "
+    "there is no other word limit for this delivery."
+)
+
+
+def final_correction_active(m: Mission, satellite: str | None) -> bool:
+    return satellite == EDISON and m.phase == "EXECUTION" and m.actor_for("EXECUTION") == EDISON
+
+
 def runtime_rules(m: Mission, satellite: str | None = None) -> list[str]:
     """The Runtime limits lines a satellite receives inside its context (the same for all but one rule)."""
     return [
-        f"Keep the content of each draft under about {m.draft_words} words.",
+        FINAL_CORRECTION_LENGTH_RULE if final_correction_active(m, satellite)
+        else f"Keep the content of each draft under about {m.draft_words} words.",
         f"punk-04-pythagoras only: use at most {m.search_limit} web searches.",
         "Your final response is only the JSON array of record drafts; before it, use your tools whenever your task needs them.",
         "Output must be valid JSON: escape backslashes and double quotes inside strings.",
@@ -228,7 +279,9 @@ def build_context(m: Mission, satellite: str, full: bool, include: list[str]) ->
     }
     if satellite == ATLAS:
         context["sources"] = sources_index(passed)
-    if satellite == "punk-06-york":
+    if final_correction_active(m, satellite):
+        del context["runtime_limits"]["draft_words"]  # the goal's own limit rules here, not the draft limit
+    if satellite == "punk-06-york" or final_correction_active(m, satellite):
         verdict = m.last_record("verdict")
         points = verdict_points(verdict["content"]) if verdict else []
         context["apply_at_execution"] = {
