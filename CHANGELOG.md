@@ -9,6 +9,31 @@ While the version is below 1.0, the repository and the specification (`core/`) s
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+Specification 0.6.0; the schema stays at 0.3.0. A mission without `mission.final_correction` (written before 0.6.0) behaves as before.
+
+### Added
+
+- **Final correction (specification 0.6.0, both flavors).** Without `punk-05-atlas` in the roster, nobody applied the points that Shaka's `APPROVED` verdict lists under "Apply at execution". Now `punk-03-edison` applies them in the phase `EXECUTION` and writes one clean `revision`. `mission.final_correction` is an optional boolean (absent means `false`; new missions use `true`). No satellite reviews the corrected text again. The flavor rejects a delivery with no revision or more than one, without the `APPROVED` verdict in its `refs`, or with a record id in the text. If the verdict has an "Apply at execution" title but no point can be read from it, the engine warns Stella (before the approval and in the final report) instead of skipping the correction in silence. `rework` is not offered after a final correction. See [Final correction in the specification](core/architecture.md).
+- **`answer.md`.** After a final correction, the report writes `answer.md` in the mission folder, holding only the text of the final revision.
+- **Flavor 02: `deliverable.md`.** `run` and `resume` write it when a mission ends, in any final state, and print its path. At the approval pause the CLI says that approving starts the correction, and at the end it prints the corrected text.
+- **Visualizer (Phase 4, in progress).** The input contract, modes and decisions of the Egghead Monitor in `visualizer/README.md`, an event log reader and a scene reducer in `visualizer/src`, with tests (`node --test`). It shows Edison in `EXECUTION` when there is no Atlas. It is not a finished tool.
+- **`AGENTS.md`** with the repository rules for other coding agents, mentioned in the README together with which flavor needs Claude Code.
+
+### Changed
+
+- `core/tools/validate_core.py` checks the new `final_correction` field.
+- Flavor 02: the line "There is no final report file (`deliverable.md`) yet" is gone from the README, since the file now exists.
+
+### Verification
+
+What was checked, and what it does not show:
+
+- **Unit tests** cover the final correction in both flavors (fake models in flavor 02; no network and no model).
+- **Flavor 01, one real smoke test** (2026-12-28, Light mode). The mission asked Shaka to leave points under "Apply at execution", so the case was forced. Shaka left 4, Edison applied all 4 after the approval, the mission ended `completed`, and `answer.md` had 72 words (limit 120) and no record ids. It is a single run: it says nothing about quality, nor about whether Shaka leaves points on its own.
+- **Flavor 02:** no real run of the final correction yet.
+
 ## [0.5.0] - 2026-12-09
 
 Specification 0.5.0; the schema stays at 0.3.0. A mission created before 0.5.0 has no max_rework_cycles and runs with no rework, so it remains readable.
